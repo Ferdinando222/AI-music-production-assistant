@@ -1,6 +1,6 @@
 {
   "name": "producer-assistant",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Assistente di produzione musicale per Ableton Live (Max for Live) che usa Claude",
   "private": true,
   "license": "MIT",
