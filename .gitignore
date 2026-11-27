@@ -1,0 +1,9 @@
+# Impostazioni e chiavi: non vanno mai nel repository
+config.json
+.env
+*.key
+
+node_modules/
+__pycache__/
+.DS_Store
+Thumbs.db

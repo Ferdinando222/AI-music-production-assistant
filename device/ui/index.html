@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Producer Assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="row top">
+      <span class="brand">Producer Assistant</span>
+      <label class="field">Modalità
+        <select id="mode"></select>
+      </label>
+      <span class="spacer"></span>
+      <button id="newChat" class="ghost" title="Inizia una nuova conversazione">Nuova chat</button>
+      <button id="settingsBtn" class="ghost" title="Chiave API e percorso di Claude Code">Impostazioni</button>
+    </div>
+    <div class="row">
+      <label class="field">Motore
+        <select id="engine">
+          <option value="subscription">Abbonamento (Claude Code)</option>
+          <option value="api">Chiave API</option>
+        </select>
+      </label>
+      <label class="field grow">Modello
+        <select id="model"></select>
+      </label>
+    </div>
+  </header>
+
+  <section id="settings" hidden>
+    <h2>Impostazioni</h2>
+    <div class="setting">
+      <label for="claudePath">Claude Code (motore Abbonamento)</label>
+      <input id="claudePath" type="text" spellcheck="false" placeholder="Lascia vuoto per trovarlo da solo">
+      <p class="hint" id="claudeHint"></p>
+    </div>
+    <div class="setting">
+      <label for="apiKey">Chiave API di Anthropic (motore Chiave API)</label>
+      <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-ant-…">
+      <p class="hint" id="apiKeyHint"></p>
+    </div>
+    <div class="row">
+      <button id="saveSettings">Salva</button>
+      <button id="removeKey" class="ghost">Rimuovi chiave</button>
+      <span class="spacer"></span>
+      <button id="closeSettings" class="ghost">Chiudi</button>
+    </div>
+    <p class="hint">Le impostazioni restano su questo computer, fuori dal set di Live. La chiave non viene mai salvata nel progetto.</p>
+  </section>
+
+  <main id="messages" aria-live="polite">
+    <div id="welcome" class="welcome">
+      <p><strong>Ciao!</strong> Scegli la modalità e scrivi cosa ti serve: una struttura per il brano, un giro di accordi, come rendere più scuro un pad, perché kick e basso si coprono.</p>
+      <p class="hint">In questa prima versione non vedo ancora il tuo progetto: se mi servono tempo, tonalità o strumenti te li chiedo.</p>
+    </div>
+  </main>
+
+  <footer>
+    <div id="notice" class="notice" hidden></div>
+    <textarea id="input" rows="3" placeholder="Scrivi qui… (Invio per inviare, Maiusc+Invio per andare a capo)"></textarea>
+    <div class="row">
+      <span id="meta" class="meta"></span>
+      <span class="spacer"></span>
+      <button id="stop" class="ghost" hidden>Ferma</button>
+      <button id="send">Invia</button>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
