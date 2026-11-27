@@ -128,7 +128,7 @@ function addMsg(role, text) {
   el.className = `msg ${role}`;
   if (role === 'user') el.textContent = text;
   else {
-    el.innerHTML = '<div class="toollog"></div><div class="body"></div>';
+    el.innerHTML = '<div class="toollog"></div><div class="body"></div><div class="proposals"></div>';
     el.querySelector('.body').innerHTML = md(text);
   }
   $('messages').append(el);
@@ -237,6 +237,9 @@ async function send() {
           scrollDown();
         } else if (ev.t === 'live') {
           setLive(ev);
+        } else if (ev.t === 'proposal') {
+          renderProposal(el.querySelector('.proposals'), ev.proposal);
+          scrollDown();
         } else if (ev.t === 'done') {
           body.innerHTML = md(acc || (ev.stopped ? '_Risposta interrotta._' : ''));
           let info = ev.model || '';
@@ -261,6 +264,91 @@ async function send() {
     updateMeta();
     scrollDown();
     $('input').focus();
+  }
+}
+
+// ---------- proposte di modifica (anteprima, Applica, Scarta) ----------
+
+function resultText(r) {
+  if (r.ok) return r.detail ? `✓ ${r.detail}` : '✓';
+  if (r.skipped) return '– non eseguita';
+  return `✗ ${r.error}`;
+}
+
+function renderProposal(host, p) {
+  let card = document.querySelector(`.proposal[data-id="${p.id}"]`);
+  if (!card) {
+    card = document.createElement('div');
+    card.className = 'proposal';
+    card.dataset.id = p.id;
+    host.append(card);
+  }
+  card.innerHTML = '';
+  card.dataset.status = p.status;
+
+  const title = document.createElement('div');
+  title.className = 'ptitle';
+  title.textContent = `Modifiche proposte${p.summary ? `: ${p.summary}` : ''}`;
+  const list = document.createElement('ol');
+  for (const it of p.items) {
+    const li = document.createElement('li');
+    if (it.danger) li.classList.add('danger');
+    li.textContent = it.text;
+    if (it.result) {
+      const r = document.createElement('span');
+      r.className = `res ${it.result.ok ? 'ok' : it.result.skipped ? 'skip' : 'ko'}`;
+      r.textContent = resultText(it.result);
+      li.append(' ', r);
+    }
+    list.append(li);
+  }
+  card.append(title, list);
+
+  if (p.status === 'pending' && p.saveHint) {
+    const h = document.createElement('p');
+    h.className = 'hint';
+    h.textContent = 'Consiglio: salva il set (Ctrl+S) prima di applicare.';
+    card.append(h);
+  }
+
+  const row = document.createElement('div');
+  row.className = 'row';
+  if (p.status === 'pending') {
+    const apply = document.createElement('button');
+    apply.textContent = 'Applica';
+    const discard = document.createElement('button');
+    discard.className = 'ghost';
+    discard.textContent = 'Scarta';
+    apply.addEventListener('click', () => decide(p, 'apply', [apply, discard]));
+    discard.addEventListener('click', () => decide(p, 'discard', [apply, discard]));
+    row.append(apply, discard);
+  }
+  const status = document.createElement('span');
+  status.className = 'pstatus';
+  const ok = p.items.filter((it) => it.result && it.result.ok).length;
+  status.textContent = {
+    pending: 'Niente cambia finché non premi Applica.',
+    applying: 'Applico…',
+    applied: 'Applicate. Per annullare usa Ctrl+Z in Live.',
+    partial: `Applicate ${ok} di ${p.items.length}: le altre non sono state eseguite.`,
+    discarded: 'Scartata: il set non è cambiato.',
+  }[p.status] || '';
+  row.append(status);
+  card.append(row);
+}
+
+async function decide(p, action, buttons) {
+  buttons.forEach((b) => { b.disabled = true; });
+  const card = document.querySelector(`.proposal[data-id="${p.id}"] .pstatus`);
+  if (card) card.textContent = action === 'apply' ? 'Applico…' : 'Scarto…';
+  try {
+    const r = await postJson(`/api/proposal/${action}`, { id: p.id });
+    renderProposal(null, r.proposal);
+    if (action === 'apply') refreshLive();
+  } catch (e) {
+    notice(e.message);
+    buttons.forEach((b) => { b.disabled = false; });
+    if (card) card.textContent = '';
   }
 }
 

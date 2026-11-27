@@ -16,8 +16,9 @@ const { LiveBridge } = require('./live_bridge');
 const { LiveTools, TOOLS } = require('./tools');
 const { createMcpHandler } = require('./mcp');
 const { headline, summarize } = require('./live_context');
+const { plan, execute } = require('./actions');
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const MCP_SERVER_NAME = 'live';
 
 const STATIC = {
@@ -76,13 +77,91 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
   // Impronta dell'ultimo riassunto del progetto gia' mandato a ciascun motore.
   const lastContext = { api: null, subscription: null };
   let toolListener = null;
+  let proposalListener = null;
+  let currentEngine = null;
   let busy = false;
+  let applying = false;
   let sessionCostUsd = 0;
   let boundPort = 0;
 
+  // Proposte di modifica: Claude le crea, l'utente le applica o le scarta.
+  const proposals = new Map();
+  let proposalSeq = 0;
+  // Esiti da comunicare a Claude all'inizio del prossimo messaggio, per motore.
+  const reports = { api: [], subscription: [] };
+
+  function publicProposal(p) {
+    const danger = p.items.some((it) => it.danger);
+    return {
+      id: p.id,
+      summary: p.summary,
+      status: p.status,
+      saveHint: danger || p.items.length > 10,
+      items: p.items.map((it, k) => ({ text: it.text, danger: it.danger, result: p.results ? p.results[k] : null })),
+    };
+  }
+
+  async function createProposal(input) {
+    let snap;
+    try {
+      snap = await liveTools.snapshot();
+    } catch (e) {
+      return { text: `Non posso preparare modifiche: ${e.message}`, isError: true };
+    }
+    let items;
+    try {
+      items = plan(input && input.actions, snap);
+    } catch (e) {
+      return { text: `Proposta non valida: ${e.message}. Correggi e chiama di nuovo propose_changes.`, isError: true };
+    }
+    const p = { id: ++proposalSeq, summary: String((input && input.summary) || '').slice(0, 200), items, status: 'pending', engine: currentEngine || cfg.engine };
+    proposals.set(p.id, p);
+    if (proposalListener) proposalListener(publicProposal(p));
+    return {
+      text: `Proposta #${p.id} mostrata all'utente in anteprima (${items.length} ${items.length === 1 ? 'azione' : 'azioni'}). Non e' ancora applicata: l'utente la controlla e preme Applica o Scarta, e l'esito ti arriva all'inizio del suo prossimo messaggio. Ora spiega in breve cosa hai proposto e perche', senza ripetere l'elenco delle azioni.`,
+    };
+  }
+
   async function runTool(name, input) {
     if (toolListener) toolListener(name, input);
+    if (name === 'propose_changes') return createProposal(input);
     return liveTools.run(name, input);
+  }
+
+  async function applyProposal(id) {
+    const p = proposals.get(id);
+    if (!p) throw new Error('Proposta non trovata');
+    if (p.status !== 'pending') throw new Error('Questa proposta e\' gia\' stata gestita');
+    if (applying) throw new Error('Sto gia\' applicando un\'altra proposta');
+    applying = true;
+    p.status = 'applying';
+    try {
+      p.results = await execute(p.items, bridge);
+    } catch (e) {
+      p.results = p.items.map(() => ({ ok: false, error: e.message }));
+    } finally {
+      applying = false;
+    }
+    const ok = p.results.filter((r) => r.ok).length;
+    p.status = ok === p.items.length ? 'applied' : 'partial';
+    const label = p.summary ? ` "${p.summary}"` : '';
+    if (p.status === 'applied') {
+      const all = p.items.length === 1 ? "l'azione e' riuscita" : `tutte le ${p.items.length} azioni sono riuscite`;
+      reports[p.engine].push(`[Esito della proposta #${p.id}${label}: l'utente l'ha applicata, ${all}.]`);
+    } else {
+      const k = p.results.findIndex((r) => !r.ok);
+      reports[p.engine].push(`[Esito della proposta #${p.id}${label}: ${ok} di ${p.items.length} azioni riuscite. L'azione ${k + 1} ("${p.items[k].text}") non e' riuscita: ${p.results[k].error}. Le azioni successive non sono state eseguite.]`);
+    }
+    return publicProposal(p);
+  }
+
+  function discardProposal(id) {
+    const p = proposals.get(id);
+    if (!p) throw new Error('Proposta non trovata');
+    if (p.status !== 'pending') throw new Error('Questa proposta e\' gia\' stata gestita');
+    p.status = 'discarded';
+    reports[p.engine].push(`[La proposta #${p.id}${p.summary ? ` "${p.summary}"` : ''} e' stata scartata dall'utente: niente e' cambiato nel set.]`);
+    return publicProposal(p);
   }
 
   const handleMcp = createMcpHandler({ version: VERSION, callTool: runTool });
@@ -142,8 +221,12 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
         emit({ t: 'live', connected: false, error: e.message });
       }
     }
-    const prompt = contextBlock + withMode(cfg.mode, text);
+    const pendingReports = reports[engineName].splice(0);
+    const reportBlock = pendingReports.length ? `${pendingReports.join('\n')}\n\n` : '';
+    const prompt = reportBlock + contextBlock + withMode(cfg.mode, text);
+    currentEngine = engineName;
     toolListener = (name, input) => emit({ t: 'tool', label: liveTools.label(name, input) });
+    proposalListener = (proposal) => emit({ t: 'proposal', proposal });
 
     try {
       let r;
@@ -181,9 +264,13 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
       });
     } catch (e) {
       log(`Errore motore ${engineName}: ${e.message}`);
+      // Gli esiti non arrivati a Claude restano per il prossimo messaggio.
+      reports[engineName].unshift(...pendingReports);
       emit({ t: 'error', message: e.message });
     } finally {
       toolListener = null;
+      proposalListener = null;
+      currentEngine = null;
       busy = false;
       onStatus(statusLine());
       res.end();
@@ -245,6 +332,16 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
       if (req.method === 'GET' && url.pathname === '/api/models') return handleModels(req, res, url);
       if (req.method === 'POST' && url.pathname === '/api/settings') return handleSettings(req, res);
       if (req.method === 'POST' && url.pathname === '/api/chat') return handleChat(req, res);
+      if (req.method === 'POST' && (url.pathname === '/api/proposal/apply' || url.pathname === '/api/proposal/discard')) {
+        const body = await readJson(req);
+        const id = Number(body.id);
+        try {
+          const proposal = url.pathname.endsWith('apply') ? await applyProposal(id) : discardProposal(id);
+          return sendJson(res, 200, { proposal });
+        } catch (e) {
+          return sendJson(res, 400, { error: e.message });
+        }
+      }
       if (req.method === 'POST' && url.pathname === '/api/stop') {
         engines.api.stop();
         engines.subscription.stop();
@@ -255,6 +352,9 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
         engines.subscription.reset();
         lastContext.api = null;
         lastContext.subscription = null;
+        reports.api.length = 0;
+        reports.subscription.length = 0;
+        for (const p of proposals.values()) if (p.status === 'pending') p.status = 'discarded';
         sessionCostUsd = 0;
         return sendJson(res, 200, publicState());
       }

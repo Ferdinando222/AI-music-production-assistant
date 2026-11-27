@@ -52,6 +52,10 @@ process.stdin.on('end', async () => {
   const mcp = get('--mcp-config');
   say(`Ricevuto (${model}, resume=${get('--resume') || 'no'}, tools="${get('--tools')}", mcp=${mcp ? 'si' : 'no'}, allowed=${allowed.join(',')}): ${input.trim()}`);
 
+  if (mcp && input.includes('#propose')) {
+    const call = await mcpCall(mcp, 'tools/call', { name: 'propose_changes', arguments: { summary: 'Tempo piu\' veloce', actions: [{ type: 'set_tempo', bpm: 128 }] } }, 4);
+    say(call.result.content[0].text.split('.')[0]);
+  }
   if (mcp && input.includes('#tool')) {
     const init = await mcpCall(mcp, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mock', version: '1' } }, 1);
     const list = await mcpCall(mcp, 'tools/list', {}, 2);

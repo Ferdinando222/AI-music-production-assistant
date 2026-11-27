@@ -213,3 +213,23 @@ button.small { padding: 2px 8px; font-size: 11px; }
   padding-left: 8px;
 }
 .msg .toollog div::before { content: "↳ "; color: var(--accent); }
+
+.proposal {
+  margin-top: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: rgba(255, 159, 46, 0.06);
+}
+.proposal[data-status="applied"] { border-color: #5fd068; background: rgba(95, 208, 104, 0.06); }
+.proposal[data-status="partial"] { border-color: var(--error); }
+.proposal[data-status="discarded"] { border-color: var(--line); background: none; opacity: 0.75; }
+.proposal .ptitle { font-weight: 600; margin-bottom: 6px; }
+.proposal ol { margin: 0 0 8px; padding-left: 20px; }
+.proposal li { margin-bottom: 3px; }
+.proposal li.danger { color: #ffb4a0; }
+.proposal .res { font-size: 11px; margin-left: 4px; }
+.proposal .res.ok { color: #5fd068; }
+.proposal .res.ko { color: var(--error); }
+.proposal .res.skip { color: var(--muted); }
+.proposal .pstatus { color: var(--muted); font-size: 12px; }

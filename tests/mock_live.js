@@ -1,82 +1,184 @@
 'use strict';
 // Finto script AbletonMCP per i test: risponde sulla porta TCP come quello vero dentro Live
-// (JSON senza separatori). Spezza apposta le risposte in piu' pezzi, anche a meta' di un
-// carattere accentato, per provare che il ponte le ricompone bene.
+// (JSON senza separatori) e tiene uno stato del set che cambia con le azioni.
+// Spezza apposta le risposte in piu' pezzi, anche a meta' di un carattere accentato,
+// per provare che il ponte le ricompone bene.
 
 const net = require('net');
 
-const notesBass = [
-  { pitch: 36, start_time: 0, duration: 0.5, velocity: 110, mute: false },
-  { pitch: 36, start_time: 1.5, duration: 0.5, velocity: 96, mute: false },
-  { pitch: 43, start_time: 2, duration: 1, velocity: 100, mute: false },
-  { pitch: 41, start_time: 3, duration: 0.75, velocity: 90, mute: false },
-];
+const SLOTS = 8;
 
-function snapshot(includeNotes) {
-  const clip = (name, length, extra = {}) => ({ name, length, is_midi_clip: true, is_audio_clip: false, is_playing: false, ...extra });
+function emptySlots() {
+  return new Array(SLOTS).fill(null);
+}
+
+function initialState() {
+  const slots = (list) => {
+    const s = emptySlots();
+    list.forEach(([i, clip]) => { s[i] = clip; });
+    return s;
+  };
   return {
-    schema: 'ableton_mcp_snapshot_v2',
-    session: { tempo: 124, signature_numerator: 4, signature_denominator: 4, track_count: 4, song_length: 256, is_playing: false, loop: false, loop_start: 0, loop_length: 16 },
+    tempo: 124,
+    cues: [{ name: 'Intro', time: 0 }, { name: 'Drop', time: 64 }],
+    scenes: [{ name: 'Drop' }, ...new Array(SLOTS - 1).fill(0).map(() => ({ name: '' }))],
     tracks: [
       {
-        index: 0, name: 'Kick', is_midi_track: true, is_audio_track: false, mute: false, solo: false, arm: false, volume: 0.85, panning: 0,
-        sends: [{ index: 0, name: 'A-Reverb', value: 0 }],
-        clip_slots: [{ index: 0, has_clip: true, clip: clip('Kick 4/4', 4) }, { index: 1, has_clip: false, clip: null }],
-        devices: [{ index: 0, name: 'Drum Rack', class_name: 'DrumGroupDevice' }],
-        arrangement_clips: [{ name: 'Kick 4/4', start_time: 32, end_time: 96, length: 64, is_midi_clip: true, ...(includeNotes ? { notes: [{ pitch: 36, start_time: 0, duration: 0.25, velocity: 120 }], note_count: 1 } : {}) }],
+        name: 'Kick', midi: true, mute: false, volume: 0.85, panning: 0, sends: [{ index: 0, name: 'A-Reverb', value: 0 }],
+        slots: slots([[0, { name: 'Kick 4/4', length: 4, notes: [{ pitch: 36, start_time: 0, duration: 0.25, velocity: 120, mute: false }] }]]),
+        devices: [{ name: 'Drum Rack', class_name: 'DrumGroupDevice', params: [] }],
+        arrangement: [{ name: 'Kick 4/4', start_time: 32, end_time: 96, length: 64, notes: [{ pitch: 36, start_time: 0, duration: 0.25, velocity: 120 }] }],
       },
       {
-        index: 1, name: 'Basso è', is_midi_track: true, is_audio_track: false, mute: false, solo: false, arm: false, volume: 0.8, panning: 0,
-        sends: [],
-        clip_slots: [{ index: 0, has_clip: true, clip: clip('Bass drop', 4, includeNotes ? { notes: notesBass, note_count: 4 } : {}) }],
-        devices: [{ index: 0, name: 'Wavetable', class_name: 'InstrumentVector' }, { index: 1, name: 'EQ Eight', class_name: 'Eq8' }],
-        arrangement_clips: [],
+        name: 'Basso è', midi: true, mute: false, volume: 0.8, panning: 0, sends: [],
+        slots: slots([[0, { name: 'Bass drop', length: 4, notes: [
+          { pitch: 36, start_time: 0, duration: 0.5, velocity: 110, mute: false },
+          { pitch: 36, start_time: 1.5, duration: 0.5, velocity: 96, mute: false },
+          { pitch: 43, start_time: 2, duration: 1, velocity: 100, mute: false },
+          { pitch: 41, start_time: 3, duration: 0.75, velocity: 90, mute: false },
+        ] }]]),
+        devices: [
+          { name: 'Wavetable', class_name: 'InstrumentVector', params: [
+            { name: 'Device On', value: 1, min: 0, max: 1, value_string: 'On' },
+            { name: 'Filter 1 Freq', value: 0.53, min: 0, max: 1, value_string: '1.20 kHz' },
+          ] },
+          { name: 'EQ Eight', class_name: 'Eq8', params: [] },
+        ],
+        arrangement: [],
       },
-      {
-        index: 2, name: 'Pad', is_midi_track: true, is_audio_track: false, mute: true, solo: false, arm: false, volume: 0.7, panning: -0.2,
-        sends: [{ index: 0, name: 'A-Reverb', value: 0.35 }],
-        clip_slots: [], devices: [{ index: 0, name: 'Drift', class_name: 'Drift' }], arrangement_clips: [],
-      },
-      {
-        index: 3, name: 'Vox', is_midi_track: false, is_audio_track: true, mute: false, solo: false, arm: false, volume: 0.85, panning: 0,
-        sends: [], clip_slots: [], devices: [], arrangement_clips: [],
-      },
+      { name: 'Pad', midi: true, mute: true, volume: 0.7, panning: -0.2, sends: [{ index: 0, name: 'A-Reverb', value: 0.35 }], slots: emptySlots(), devices: [{ name: 'Drift', class_name: 'Drift', params: [] }], arrangement: [] },
+      { name: 'Vox', midi: false, mute: false, volume: 0.85, panning: 0, sends: [], slots: emptySlots(), devices: [], arrangement: [] },
     ],
-    scenes: [{ index: 0, name: 'Drop' }, { index: 1, name: '' }],
-    return_tracks: [{ index: 0, name: 'A-Reverb', devices: [{ name: 'Reverb' }] }],
-    master_track: { volume: 0.85, devices: [{ name: 'Limiter' }] },
-    cue_points: [{ name: 'Intro', time: 0 }, { name: 'Drop', time: 64 }],
   };
 }
 
-function handle(cmd) {
-  const p = cmd.params || {};
-  switch (cmd.type) {
-    case 'get_session_snapshot':
-      return snapshot(p.include_notes);
-    case 'get_session_info':
-      return snapshot(false).session;
-    case 'get_clip_notes':
-      if (p.track_index !== 1 || p.clip_index !== 0) throw new Error('No clip in slot');
-      return { track_index: 1, clip_index: 0, clip_name: 'Bass drop', length: 4, note_count: 4, notes: notesBass };
-    case 'get_device_parameters':
-      if (p.track_index !== 1 || p.device_index !== 0) throw new Error('Device index out of range');
-      return {
-        track_index: 1,
-        device: {
-          index: 0, name: 'Wavetable', class_name: 'InstrumentVector',
-          parameters: [
-            { index: 0, name: 'Device On', value: 1, min: 0, max: 1, value_string: 'On' },
-            { index: 1, name: 'Filter 1 Freq', value: 0.53, min: 0, max: 1, value_string: '1.20 kHz' },
-          ],
-        },
-      };
-    default:
-      throw new Error(`Unknown command: ${cmd.type}`);
+const BROWSER = {
+  instruments: [
+    { name: 'Drift', is_folder: true, is_device: true, is_loadable: true, uri: 'query:Synths#Drift' },
+    { name: 'Wavetable', is_folder: true, is_device: true, is_loadable: true, uri: 'query:Synths#Wavetable' },
+  ],
+  audio_effects: [
+    { name: 'Compressor', is_folder: true, is_device: true, is_loadable: true, uri: 'query:AudioFx#Compressor' },
+    { name: 'EQ Eight', is_folder: true, is_device: true, is_loadable: true, uri: 'query:AudioFx#EQ%20Eight' },
+  ],
+};
+
+function createLive() {
+  const st = initialState();
+
+  const track = (i) => {
+    const t = st.tracks[i];
+    if (!t) throw new Error('Track index out of range');
+    return t;
+  };
+  const slotOf = (ti, ci) => {
+    const t = track(ti);
+    if (ci < 0 || ci >= t.slots.length) throw new Error('Clip index out of range');
+    return t;
+  };
+  const clipOf = (ti, ci) => {
+    const t = slotOf(ti, ci);
+    if (!t.slots[ci]) throw new Error('No clip in slot');
+    return t.slots[ci];
+  };
+  const serializeClip = (c, withNotes) => ({
+    name: c.name, length: c.length, is_midi_clip: true, is_audio_clip: false, is_playing: false,
+    ...(withNotes ? { notes: c.notes, note_count: c.notes.length } : {}),
+  });
+
+  function snapshot(includeNotes) {
+    return {
+      schema: 'ableton_mcp_snapshot_v2',
+      session: { tempo: st.tempo, signature_numerator: 4, signature_denominator: 4, track_count: st.tracks.length, song_length: 256, is_playing: false, loop: false, loop_start: 0, loop_length: 16 },
+      tracks: st.tracks.map((t, index) => ({
+        index, name: t.name, is_midi_track: t.midi, is_audio_track: !t.midi, mute: t.mute, solo: false, arm: false, volume: t.volume, panning: t.panning, sends: t.sends,
+        clip_slots: t.slots.map((c, i) => ({ index: i, has_clip: Boolean(c), clip: c ? serializeClip(c, includeNotes) : null })),
+        devices: t.devices.map((d, i) => ({ index: i, name: d.name, class_name: d.class_name })),
+        arrangement_clips: t.arrangement.map((c) => ({ name: c.name, start_time: c.start_time, end_time: c.end_time, length: c.length, is_midi_clip: true, ...(includeNotes ? { notes: c.notes, note_count: c.notes.length } : {}) })),
+      })),
+      scenes: st.scenes.map((s, index) => ({ index, name: s.name })),
+      return_tracks: [{ index: 0, name: 'A-Reverb', devices: [{ name: 'Reverb' }] }],
+      master_track: { volume: 0.85, devices: [{ name: 'Limiter' }] },
+      cue_points: st.cues.slice().sort((a, b) => a.time - b.time),
+    };
   }
+
+  function handle(cmd) {
+    const p = cmd.params || {};
+    switch (cmd.type) {
+      case 'get_session_snapshot': return snapshot(p.include_notes);
+      case 'get_session_info': return snapshot(false).session;
+      case 'get_clip_notes': {
+        const c = clipOf(p.track_index, p.clip_index);
+        return { track_index: p.track_index, clip_index: p.clip_index, clip_name: c.name, length: c.length, note_count: c.notes.length, notes: c.notes };
+      }
+      case 'get_device_parameters': {
+        const t = track(p.track_index);
+        const d = t.devices[p.device_index];
+        if (!d) throw new Error('Device index out of range');
+        return { track_index: p.track_index, device: { index: p.device_index, name: d.name, class_name: d.class_name, parameters: d.params.map((x, index) => ({ index, ...x })) } };
+      }
+      case 'create_midi_track':
+      case 'create_audio_track': {
+        const midi = cmd.type === 'create_midi_track';
+        const t = { name: `${st.tracks.length + 1}-${midi ? 'MIDI' : 'Audio'}`, midi, mute: false, volume: 0.85, panning: 0, sends: [], slots: emptySlots(), devices: [], arrangement: [] };
+        const index = p.index == null || p.index < 0 ? st.tracks.length : p.index;
+        st.tracks.splice(index, 0, t);
+        return { index, name: t.name };
+      }
+      case 'set_track_name': track(p.track_index).name = p.name; return { name: p.name };
+      case 'set_tempo': st.tempo = p.tempo; return { tempo: st.tempo };
+      case 'create_clip': {
+        const t = slotOf(p.track_index, p.clip_index);
+        if (t.slots[p.clip_index]) throw new Error('Clip slot already has a clip');
+        t.slots[p.clip_index] = { name: '', length: p.length, notes: [] };
+        return { name: '', length: p.length };
+      }
+      case 'set_clip_name': clipOf(p.track_index, p.clip_index).name = p.name; return { name: p.name };
+      case 'add_notes_to_clip': clipOf(p.track_index, p.clip_index).notes.push(...p.notes); return { note_count: p.notes.length };
+      case 'clear_notes_from_clip': clipOf(p.track_index, p.clip_index).notes = []; return {};
+      case 'delete_clip': clipOf(p.track_index, p.clip_index); track(p.track_index).slots[p.clip_index] = null; return {};
+      case 'duplicate_session_clip_to_arrangement': {
+        const c = clipOf(p.track_index, p.clip_index);
+        track(p.track_index).arrangement.push({ name: c.name, start_time: p.destination_time, end_time: p.destination_time + c.length, length: c.length, notes: c.notes.slice() });
+        return { success: true };
+      }
+      case 'create_locator': {
+        const existing = st.cues.find((c) => Math.abs(c.time - p.time) < 1e-3);
+        if (existing) existing.name = p.name;
+        else st.cues.push({ name: p.name, time: p.time });
+        return { success: true, time: p.time, name: p.name };
+      }
+      case 'get_browser_items_at_path': {
+        const items = BROWSER[p.path];
+        if (!items) return { path: p.path, error: `Unknown or unavailable category: ${p.path}`, available_categories: Object.keys(BROWSER), items: [] };
+        return { path: p.path, items };
+      }
+      case 'load_instrument_or_effect': {
+        const all = [...BROWSER.instruments, ...BROWSER.audio_effects];
+        const it = all.find((x) => x.uri === p.uri);
+        if (!it) throw new Error(`Browser item with URI '${p.uri}' not found`);
+        track(p.track_index).devices.push({ name: it.name, class_name: it.name.replace(/\s/g, ''), params: [] });
+        return { loaded: true, item_name: it.name };
+      }
+      case 'set_device_parameter': {
+        const d = track(p.track_index).devices[p.device_index];
+        if (!d) throw new Error('Device index out of range');
+        const prm = d.params[p.parameter_index];
+        if (!prm) throw new Error('Parameter index out of range');
+        const old = prm.value;
+        prm.value = p.value;
+        return { name: prm.name, old_value: old, value: p.value, min: prm.min, max: prm.max };
+      }
+      default:
+        throw new Error(`Unknown command: ${cmd.type}`);
+    }
+  }
+  return { st, handle };
 }
 
 function startMockLive(port = 0) {
+  const live = createLive();
   const log = [];
   const sockets = new Set();
   const server = net.createServer((sock) => {
@@ -95,7 +197,7 @@ function startMockLive(port = 0) {
       log.push(cmd);
       let resp;
       try {
-        resp = { status: 'success', result: handle(cmd) };
+        resp = { status: 'success', result: live.handle(cmd) };
       } catch (e) {
         resp = { status: 'error', message: e.message };
       }
@@ -107,13 +209,13 @@ function startMockLive(port = 0) {
     });
     sock.on('error', () => {});
   });
+  // close() chiude anche i collegamenti aperti, come quando si spegne Live.
+  const close = () => new Promise((r) => {
+    server.close(() => r());
+    for (const s of sockets) s.destroy();
+  });
   return new Promise((resolve) => {
-    // close() chiude anche i collegamenti aperti, come quando si spegne Live.
-    const close = () => new Promise((r) => {
-      server.close(() => r());
-      for (const s of sockets) s.destroy();
-    });
-    server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, log, close, server }));
+    server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, log, state: live.st, close, server }));
   });
 }
 

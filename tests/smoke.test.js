@@ -13,6 +13,36 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-test-'));
 process.env.PA_CONFIG_DIR = tmp;
 delete process.env.ANTHROPIC_API_KEY;
 
+// Proposte che la finta API fa chiamare a Claude.
+const PROPOSALS = {
+  propose: {
+    summary: 'Basso per il drop',
+    actions: [
+      { type: 'create_midi_track', name: 'Bass' },
+      { type: 'load_device', track: 'Bass', path: 'instruments/Wavetable' },
+      { type: 'create_clip', track: 'Bass', length_bars: 1, name: 'Bass drop', notes: [
+        { pitch: 'C1', start: 0, duration: 0.5, velocity: 110 },
+        { pitch: 43, start: 2, duration: 1 },
+        { pitch: 'F1', start: 3, duration: 0.75, velocity: 90 },
+      ] },
+      { type: 'clip_to_arrangement', track: 'Bass', slot: 0, bar: 17 },
+      { type: 'create_locator', name: 'Drop 2', bar: 33 },
+      { type: 'set_tempo', bpm: 126 },
+      { type: 'set_parameter', track: 'Basso è', device: 0, parameter: 'Filter 1 Freq', value: 0.4 },
+    ],
+  },
+  propose2: {
+    summary: 'Riverbero sugli FX',
+    actions: [
+      { type: 'create_audio_track', name: 'FX' },
+      { type: 'load_device', track: 'FX', path: 'audio_effects/Riverbero' },
+      { type: 'create_locator', name: 'Fine', bar: 40 },
+    ],
+  },
+  propose3: { summary: 'Nome nuovo al pad', actions: [{ type: 'rename_track', track: 'Pad', name: 'Pad caldo' }] },
+  propose4: { summary: 'Clip su traccia audio', actions: [{ type: 'create_clip', track: 'Vox', length_bars: 2 }] },
+};
+
 // --- finta API di Anthropic ---
 const apiRequests = [];
 const mockApi = http.createServer((req, res) => {
@@ -37,8 +67,14 @@ const mockApi = http.createServer((req, res) => {
       const ev = (event, data) => res.write(`event: ${event}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`);
       const last = body.messages[body.messages.length - 1];
       const wantsTool = typeof last.content === 'string' && last.content.includes('#tool');
+      const proposeTag = typeof last.content === 'string' && (last.content.match(/#(propose\d?)/) || [])[1];
       ev('message_start', { type: 'message_start', message: { usage: { input_tokens: 10000, output_tokens: 1 } } });
-      if (wantsTool) {
+      if (proposeTag) {
+        ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${proposeTag}`, name: 'propose_changes', input: {} } });
+        ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(PROPOSALS[proposeTag]) } });
+        ev('content_block_stop', { type: 'content_block_stop', index: 0 });
+        ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 300 } });
+      } else if (wantsTool) {
         // Primo passaggio: thinking firmato + richiesta di uno strumento, divisa in piu' pezzi.
         ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } });
         ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Mi servono le note.' } });
@@ -89,6 +125,8 @@ async function main() {
     const r = await fetch(base + '/api/chat', { method: 'POST', headers: H, body: JSON.stringify({ text }) });
     const events = (await r.text()).trim().split('\n').map((l) => JSON.parse(l));
     return {
+      events,
+      proposal: (events.find((e) => e.t === 'proposal') || {}).proposal,
       text: events.filter((e) => e.t === 'delta').map((e) => e.text).join(''),
       tools: events.filter((e) => e.t === 'tool').map((e) => e.label),
       live: events.find((e) => e.t === 'live'),
@@ -136,8 +174,18 @@ async function main() {
   r = await chat('E adesso? #tool');
   assert.match(r.text, /resume=sess-1234/, 'il secondo messaggio riprende la sessione');
   assert.match(r.text, /\(Progetto invariato dall'ultimo messaggio\.\)/, 'progetto non rimandato se uguale');
-  assert.match(r.text, /\n\nMCP producer-assistant-live, 4 strumenti\. Clip "Bass drop" \(traccia 1, slot 0\), lunghezza 1 battuta, 4 note\./, 'Claude Code usa gli strumenti via MCP');
+  assert.match(r.text, /\n\nMCP producer-assistant-live, 6 strumenti\. Clip "Bass drop" \(traccia 1, slot 0\), lunghezza 1 battuta, 4 note\./, 'Claude Code usa gli strumenti via MCP');
   assert.deepStrictEqual(r.tools, ['Leggo le note: "Basso è", slot 0'], 'l\'interfaccia vede lo strumento usato');
+
+  // Proposta dal motore Abbonamento (via MCP): stessa anteprima, esito al messaggio dopo.
+  r = await chat('Piu\' veloce #propose');
+  assert.ok(r.proposal, 'anche Claude Code puo\' proporre modifiche');
+  assert.deepStrictEqual(r.proposal.items.map((it) => it.text), ['Imposta il tempo a 128 BPM (ora 124)']);
+  assert.match(r.text, /\n\nProposta #\d+ mostrata all'utente in anteprima \(1 azione\)/);
+  await post('/api/proposal/discard', { id: r.proposal.id });
+  r = await chat('Va bene cosi');
+  assert.match(r.text, /\): \[La proposta #\d+ "Tempo piu' veloce" e' stata scartata dall'utente: niente e' cambiato nel set\.\]\n\n\(Progetto invariato/);
+  assert.strictEqual(live.state.tempo, 124);
 
   await post('/api/settings', { useProject: false });
   r = await chat('Senza progetto');
@@ -180,7 +228,7 @@ async function main() {
   assert.strictEqual(r.last.costUsd, 0.07);
   let req0 = apiRequests[apiRequests.length - 1];
   assert.strictEqual(req0.model, 'claude-opus-5-5');
-  assert.deepStrictEqual(req0.tools.map((t) => t.name), ['get_project_overview', 'get_clip_notes', 'get_arrangement_clip_notes', 'get_device_parameters']);
+  assert.deepStrictEqual(req0.tools.map((t) => t.name), ['get_project_overview', 'get_clip_notes', 'get_arrangement_clip_notes', 'get_device_parameters', 'browse_library', 'propose_changes']);
   assert.match(req0.messages[0].content, /^<progetto>\n/);
   assert.match(req0.messages[0].content, /\[Arrangiamento\] Struttura per un brano house$/);
 
@@ -215,6 +263,79 @@ async function main() {
   const arr = await lt.run('get_arrangement_clip_notes', { track_index: 0, clip_index: 0 });
   assert.match(arr.text, /Clip "Kick 4\/4" \(traccia 0, Arrangement clip 0\), lunghezza 16 battute, 1 note\.\n.*\nC1 \(36\) \| 1\.1/);
   lt.bridge.close();
+
+  // --- Fase 3: proposte di modifica con anteprima e Applica ---
+  r = await chat('Fammi un basso per il drop #propose');
+  assert.ok(r.proposal, 'la proposta arriva all\'interfaccia');
+  assert.strictEqual(r.proposal.status, 'pending');
+  assert.deepStrictEqual(r.proposal.items.map((it) => it.text), [
+    'Crea la traccia MIDI "Bass" in fondo',
+    'Carica Wavetable su "Bass"',
+    'Crea la clip "Bass drop" su "Bass", slot 0, 1 battuta, 3 note (C1–G1)',
+    'Copia la clip "Bass drop" di "Bass" in Arrangement alla battuta 17',
+    'Crea il locator "Drop 2" alla battuta 33',
+    'Imposta il tempo a 126 BPM (ora 124)',
+    'Imposta "Filter 1 Freq" di Wavetable su "Basso è" a 0.4',
+  ]);
+  assert.ok(r.tools.includes('Preparo le modifiche'));
+  assert.strictEqual(live.state.tracks.length, 4, 'prima di Applica il set non cambia');
+  let lastReq = apiRequests[apiRequests.length - 1];
+  assert.match(lastReq.messages[lastReq.messages.length - 1].content[0].content, /^Proposta #\d+ mostrata all'utente in anteprima \(7 azioni\)/);
+  const pid = r.proposal.id;
+
+  let ap = await post('/api/proposal/apply', { id: pid });
+  assert.strictEqual(ap.proposal.status, 'applied');
+  assert.ok(ap.proposal.items.every((it) => it.result.ok));
+  const bass = live.state.tracks[4];
+  assert.strictEqual(bass.name, 'Bass');
+  assert.strictEqual(bass.devices[0].name, 'Wavetable');
+  assert.strictEqual(bass.slots[0].name, 'Bass drop');
+  assert.strictEqual(bass.slots[0].length, 4);
+  assert.deepStrictEqual(bass.slots[0].notes.map((n) => [n.pitch, n.start_time, n.duration, n.velocity]), [[36, 0, 0.5, 110], [43, 2, 1, 100], [41, 3, 0.75, 90]]);
+  assert.deepStrictEqual(bass.arrangement.map((c) => [c.name, c.start_time]), [['Bass drop', 64]]);
+  assert.ok(live.state.cues.some((c) => c.name === 'Drop 2' && c.time === 128));
+  assert.strictEqual(live.state.tempo, 126);
+  assert.strictEqual(live.state.tracks[1].devices[0].params[1].value, 0.4);
+  assert.match(ap.proposal.items[6].result.detail, /ora 0\.4 \(prima 0\.53\)/);
+  const again = await fetch(base + '/api/proposal/apply', { method: 'POST', headers: H, body: JSON.stringify({ id: pid }) });
+  assert.strictEqual(again.status, 400, 'una proposta si applica una volta sola');
+
+  r = await chat('Fatto, ora?');
+  lastReq = apiRequests[apiRequests.length - 1];
+  let firstMsg = lastReq.messages[lastReq.messages.length - 1].content;
+  assert.match(firstMsg, new RegExp(`^\\[Esito della proposta #${pid} "Basso per il drop": l'utente l'ha applicata, tutte le 7 azioni sono riuscite\\.\\]\n\n<progetto>`));
+  assert.match(firstMsg, /4\. "Bass" MIDI/, 'il riassunto aggiornato include la traccia nuova');
+  assert.match(firstMsg, /Tempo 126 BPM/);
+
+  // Esecuzione che si ferma a meta'
+  r = await chat('Aggiungi un riverbero #propose2');
+  ap = await post('/api/proposal/apply', { id: r.proposal.id });
+  assert.strictEqual(ap.proposal.status, 'partial');
+  assert.deepStrictEqual(ap.proposal.items.map((it) => it.result.ok), [true, false, false]);
+  assert.match(ap.proposal.items[1].result.error, /non trovo "Riverbero" in audio_effects/);
+  assert.strictEqual(ap.proposal.items[2].result.skipped, true);
+  assert.ok(!live.state.cues.some((c) => c.name === 'Fine'), 'dopo un errore le azioni successive non partono');
+  r = await chat('Cosa e\' successo?');
+  lastReq = apiRequests[apiRequests.length - 1];
+  firstMsg = lastReq.messages[lastReq.messages.length - 1].content;
+  assert.match(firstMsg, /1 di 3 azioni riuscite\. L'azione 2 \("Carica Riverbero su "FX""\) non e' riuscita: non trovo "Riverbero"/);
+
+  // Proposta scartata
+  r = await chat('Rinomina il pad #propose3');
+  const dp = await post('/api/proposal/discard', { id: r.proposal.id });
+  assert.strictEqual(dp.proposal.status, 'discarded');
+  assert.strictEqual(live.state.tracks[2].name, 'Pad');
+  r = await chat('Ok');
+  lastReq = apiRequests[apiRequests.length - 1];
+  assert.match(lastReq.messages[lastReq.messages.length - 1].content, /^\[La proposta #\d+ "Nome nuovo al pad" e' stata scartata dall'utente/);
+
+  // Proposta non valida: torna a Claude come errore, niente anteprima
+  r = await chat('Clip sulla voce #propose4');
+  assert.strictEqual(r.proposal, undefined);
+  lastReq = apiRequests[apiRequests.length - 1];
+  const errRes = lastReq.messages[lastReq.messages.length - 1].content[0];
+  assert.strictEqual(errRes.is_error, true);
+  assert.match(errRes.content, /Azione 1: la traccia "Vox" e' audio/);
 
   // Live spento: la chat funziona lo stesso e lo dice.
   await live.close();

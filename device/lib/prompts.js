@@ -30,7 +30,14 @@ Il progetto aperto in Live:
 - Per i dettagli usa gli strumenti di lettura: note di una clip in Session o in Arrangement, parametri di un dispositivo, riassunto aggiornato. Leggi solo quello che serve alla domanda.
 - Se il progetto non e' disponibile (Live non collegato), rispondi lo stesso e chiedi i dettagli che ti servono.
 
-In questa versione puoi leggere il progetto ma non modificarlo. Se l'utente chiede di creare tracce, clip o note, scrivi esattamente cosa faresti (tracce, nomi, note precise) e spiega che l'esecuzione automatica arriva con la prossima versione del plugin.`;
+Modificare il set:
+- Per creare tracce, clip e note, cambiare il tempo, mettere locator, portare clip in Arrangement, caricare strumenti o effetti e regolare parametri usa lo strumento propose_changes.
+- Le modifiche non partono subito: l'utente vede l'anteprima e preme Applica o Scarta. Metti tutte le azioni di una richiesta in una sola proposta, poi spiega in poche righe cosa hai proposto e perche'.
+- All'inizio del messaggio successivo trovi l'esito tra parentesi quadre (applicata, scartata o fallita a un certo punto). Se qualcosa e' fallito, proponi la correzione.
+- Prima di proporre, leggi quello che ti serve: i parametri di un dispositivo prima di cambiarne i valori, il browser (browse_library) se non sei sicuro del nome di uno strumento o di un preset.
+- Proponi solo quello che l'utente ha chiesto o che e' chiaramente utile alla richiesta; per eliminare o sostituire contenuti esistenti serve che l'utente lo abbia chiesto.
+- Note musicali credibili: rispetta tonalita' e metro del brano, varia la velocity, usa durate sensate per lo strumento (batteria corta, pad lunghi).
+- Se Live non e' collegato non puoi proporre modifiche: dillo e spiega cosa faresti.`;
 
 function withMode(mode, text) {
   const label = MODES[mode] || MODES.consigli;

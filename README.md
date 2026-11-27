@@ -1,21 +1,20 @@
-<<<<<<< HEAD
 # Producer Assistant
 
 Un assistente di produzione musicale che vive dentro Ableton Live come dispositivo Max for Live e usa Claude di Anthropic per aiutarti con arrangiamento, scrittura MIDI, sound design e mix.
 
-*English summary: a Max for Live device that opens a chat with Claude inside Ableton Live. It runs on your own Claude subscription (through Claude Code) or on your own Anthropic API key, and you can pick the model per message. Phase 2 of 6: it reads your Live set (tracks, clips, notes, devices, parameters) but does not change it yet.*
+*English summary: a Max for Live device that opens a chat with Claude inside Ableton Live. It runs on your own Claude subscription (through Claude Code) or on your own Anthropic API key, and you can pick the model per message. Phase 3 of 6: it reads your Live set and proposes changes (tracks, clips, notes, tempo, locators, devices, parameters) that you review and apply with one click.*
 
 > Progetto indipendente, non affiliato ad Anthropic o ad Ableton. "Claude" e "Ableton Live" sono marchi dei rispettivi proprietari.
 
 ## Stato
 
-Fase 2 di 6: la chat dentro Live legge il progetto aperto (tracce, clip, note, dispositivi, parametri, locator) ma non lo modifica ancora.
+Fase 3 di 6: la chat dentro Live legge il progetto aperto e propone modifiche (tracce, clip, note, tempo, locator, strumenti, parametri). Le vedi in anteprima e le esegui con Applica.
 
 | Fase | Contenuto | Stato |
 | --- | --- | --- |
-| 1 | Chat dentro Live, due motori, scelta del modello | da provare in Live |
-| 2 | Lettura del progetto (tracce, clip, note, dispositivi, marker) | da provare in Live |
-| 3 | Azioni sul set con anteprima e Applica | da fare |
+| 1 | Chat dentro Live, due motori, scelta del modello | funziona in Live |
+| 2 | Lettura del progetto (tracce, clip, note, dispositivi, marker) | funziona in Live |
+| 3 | Azioni sul set con anteprima e Applica | da provare in Live |
 | 4 | Mix: misure audio dal Master e consigli | da fare |
 | 5 | Sound design sui dispositivi di Live | da fare |
 | 6 | Rifinitura e pacchetto da installare | da fare |
@@ -40,6 +39,7 @@ Ogni persona usa il proprio account Claude o la propria chiave. Il plugin non ch
 ## Uso
 
 - **Usa il progetto**: a ogni messaggio Claude riceve il riassunto del set (solo se è cambiato) e, quando serve, legge note e parametri con gli strumenti di lettura. Accanto vedi se Live è collegato.
+- **Modifiche**: quando chiedi di creare o cambiare qualcosa, Claude prepara una proposta. Nella chat compare l'elenco delle azioni con **Applica** e **Scarta**; niente cambia finché non premi Applica. Le azioni partono in ordine e la prima che fallisce ferma le altre. L'esito torna a Claude con il messaggio successivo. Per annullare usa Ctrl+Z in Live.
 - **Modalità**: Arrangiamento, Scrittura MIDI, Sound design, Mix, Consigli. Cambia il tipo di aiuto che ricevi.
 - **Motore**: Abbonamento (Claude Code) o Chiave API.
 - **Modello**: con l'abbonamento Opus, Sonnet, Haiku o Fable (se il piano lo include); con la chiave API l'elenco arriva dall'API.
@@ -59,7 +59,9 @@ Live ── dispositivo Max for Live ── node.script (pa_main.js)
                                        └─ ponte con Live: script AbletonMCP sulla porta 9877
 ```
 
-Gli strumenti di lettura sono gli stessi per i due motori: riassunto del progetto, note di una clip in Session o in Arrangement, parametri di un dispositivo.
+Gli strumenti sono gli stessi per i due motori: riassunto del progetto, note di una clip in Session o in Arrangement, parametri di un dispositivo, contenuto del browser di Live e `propose_changes` per proporre modifiche.
+
+Azioni che una proposta puo' contenere: creare tracce MIDI e audio, rinominare tracce, cambiare il tempo, creare clip con note, aggiungere o sostituire note, rinominare o eliminare clip, copiare clip in Arrangement, creare locator, caricare strumenti ed effetti dal browser, regolare i parametri dei dispositivi.
 
 Il server ascolta solo su 127.0.0.1 e rifiuta le richieste senza il token generato a ogni avvio, così nessun sito web può usare il plugin. Nessuna dipendenza npm: basta il Node.js incluso in Max.
 
@@ -67,6 +69,7 @@ Il server ascolta solo su 127.0.0.1 e rifiuta le richieste senza il token genera
 
 ```bash
 node tests/smoke.test.js          # prova i due motori con un finto Live, un finto Claude Code e una finta API
+node tests/actions.test.js        # prova la verifica delle proposte di modifica
 node device/pa_main.js --open     # apre la chat nel browser, senza Live
 python3 tools/build_device.py     # rigenera device/Producer Assistant.amxd dal patch in codice
 ```
@@ -79,7 +82,3 @@ python3 tools/build_device.py     # rigenera device/Producer Assistant.amxd dal 
 ## Licenza
 
 [MIT](LICENSE)
-=======
-# Claude-Ableton-Assistant
-An AI assistant for music production
->>>>>>> df1097cf9cf046905438b9461e7a2aae447c2b3d

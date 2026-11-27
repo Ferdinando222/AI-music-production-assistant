@@ -1,11 +1,11 @@
 {
   "name": "producer-assistant",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Assistente di produzione musicale per Ableton Live (Max for Live) che usa Claude",
   "private": true,
   "license": "MIT",
   "scripts": {
-    "test": "node tests/smoke.test.js",
+    "test": "node tests/actions.test.js && node tests/smoke.test.js",
     "start": "node device/pa_main.js --open",
     "build": "python3 tools/build_device.py"
   },
