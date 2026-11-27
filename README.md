@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Producer Assistant
 
 Un assistente di produzione musicale che vive dentro Ableton Live come dispositivo Max for Live e usa Claude di Anthropic per aiutarti con arrangiamento, scrittura MIDI, sound design e mix.
@@ -78,3 +79,7 @@ python3 tools/build_device.py     # rigenera device/Producer Assistant.amxd dal 
 ## Licenza
 
 [MIT](LICENSE)
+=======
+# Claude-Ableton-Assistant
+An AI assistant for music production
+>>>>>>> df1097cf9cf046905438b9461e7a2aae447c2b3d

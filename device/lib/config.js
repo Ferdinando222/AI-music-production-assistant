@@ -24,6 +24,7 @@ const DEFAULTS = {
   engine: 'subscription', // 'subscription' (Claude Code + abbonamento) oppure 'api'
   models: { subscription: 'sonnet', api: 'claude-sonnet-5-5' },
   mode: 'consigli',
+  useProject: true, // manda a Claude lo stato del progetto aperto in Live
   apiKey: '',
   claudePath: '',
   maxTokens: 8192,

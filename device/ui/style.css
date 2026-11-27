@@ -196,3 +196,20 @@ textarea {
   margin-bottom: 6px;
   font-size: 12px;
 }
+
+.check { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+.check input { width: auto; margin: 0; accent-color: var(--accent); }
+.live { color: var(--muted); font-size: 12px; }
+.live.on::before { content: "●"; color: #5fd068; margin-right: 6px; }
+.live.off::before { content: "●"; color: var(--error); margin-right: 6px; }
+button.small { padding: 2px 8px; font-size: 11px; }
+
+.msg .toollog:empty { display: none; }
+.msg .toollog {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 6px;
+  border-left: 2px solid var(--line);
+  padding-left: 8px;
+}
+.msg .toollog div::before { content: "↳ "; color: var(--accent); }

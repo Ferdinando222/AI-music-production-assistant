@@ -2,7 +2,7 @@
 // Motore "Chiave API": chiama direttamente l'API di Anthropic con fetch (Node 22),
 // senza librerie esterne, cosi' il dispositivo non ha bisogno di npm install.
 
-const { costUsd } = require('./pricing');
+const { costUsd: costUsdFor } = require('./pricing');
 
 const API_BASE = process.env.PA_API_BASE || 'https://api.anthropic.com/v1';
 const API_VERSION = '2023-06-01';
@@ -65,6 +65,65 @@ async function listModels(apiKey) {
   return list;
 }
 
+const MAX_STEPS = 8; // passaggi massimi con gli strumenti per ogni messaggio
+
+// Legge la risposta in streaming e ricostruisce i blocchi del messaggio (testo, thinking,
+// tool_use) cosi' come li ha mandati l'API: vanno rimandati identici nel turno successivo.
+async function readMessage(body, onText) {
+  const blocks = [];
+  const usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  let stopReason = null;
+  const mergeUsage = (u) => {
+    if (!u) return;
+    for (const k of Object.keys(usage)) if (typeof u[k] === 'number') usage[k] = Math.max(usage[k], u[k]);
+  };
+  for await (const ev of readSse(body)) {
+    const d = ev.data;
+    if (ev.event === 'message_start') mergeUsage(d.message && d.message.usage);
+    else if (ev.event === 'content_block_start') {
+      const b = { ...d.content_block };
+      if (b.type === 'tool_use') b._json = '';
+      blocks[d.index] = b;
+    } else if (ev.event === 'content_block_delta' && d.delta) {
+      let b = blocks[d.index];
+      if (!b) b = blocks[d.index] = d.delta.type === 'text_delta' ? { type: 'text', text: '' } : { type: 'unknown' };
+      switch (d.delta.type) {
+        case 'text_delta':
+          b.text = (b.text || '') + d.delta.text;
+          onText(d.delta.text);
+          break;
+        case 'input_json_delta':
+          b._json = (b._json || '') + d.delta.partial_json;
+          break;
+        case 'thinking_delta':
+          b.thinking = (b.thinking || '') + d.delta.thinking;
+          break;
+        case 'signature_delta':
+          b.signature = (b.signature || '') + d.delta.signature;
+          break;
+        default:
+          break;
+      }
+    } else if (ev.event === 'content_block_stop') {
+      const b = blocks[d.index];
+      if (b && b.type === 'tool_use') {
+        try {
+          b.input = b._json ? JSON.parse(b._json) : (b.input || {});
+        } catch (_) {
+          b.input = {};
+        }
+        delete b._json;
+      }
+    } else if (ev.event === 'message_delta') {
+      mergeUsage(d.usage);
+      if (d.delta && d.delta.stop_reason) stopReason = d.delta.stop_reason;
+    } else if (ev.event === 'error') {
+      throw new Error((d.error && d.error.message) || "Errore dall'API durante la risposta");
+    }
+  }
+  return { blocks: blocks.filter((b) => b && b.type !== 'unknown'), usage, stopReason };
+}
+
 class ApiEngine {
   constructor() {
     this.history = [];
@@ -79,76 +138,89 @@ class ApiEngine {
     if (this.controller) this.controller.abort();
   }
 
-  // Invia un messaggio e chiama onDelta(testo) mentre arriva la risposta.
-  async send({ text, model, system, apiKey, maxTokens, onDelta }) {
+  // Invia un messaggio; se Claude chiede degli strumenti li esegue (runTool) e continua.
+  async send({ text, model, system, apiKey, maxTokens, tools, runTool, onDelta, onTool }) {
     if (!apiKey) throw new Error('Manca la chiave API. Inseriscila nelle impostazioni.');
     this.controller = new AbortController();
-    const messages = [...this.history, { role: 'user', content: text }];
-    const body = {
-      model,
-      max_tokens: maxTokens || 8192,
-      system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-      messages,
-      stream: true,
-    };
-    let res;
-    try {
-      res = await fetch(`${API_BASE}/messages`, {
-        method: 'POST',
-        headers: headers(apiKey),
-        body: JSON.stringify(body),
-        signal: this.controller.signal,
-      });
-    } catch (e) {
-      this.controller = null;
-      if (e.name === 'AbortError') return { text: '', stopped: true };
-      throw new Error(`Impossibile raggiungere l'API di Anthropic: ${e.message}`);
-    }
-    if (!res.ok) {
-      this.controller = null;
-      throw await apiError(res);
-    }
-
-    let out = '';
+    const turn = [{ role: 'user', content: text }];
+    let fullText = '';
     let stopped = false;
     let stopReason = null;
+    let costUsd = 0;
+    let costKnown = true;
     const usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
-    const mergeUsage = (u) => {
-      if (!u) return;
-      for (const k of Object.keys(usage)) {
-        if (typeof u[k] === 'number') usage[k] = Math.max(usage[k], u[k]);
-      }
-    };
 
     try {
-      for await (const ev of readSse(res.body)) {
-        const d = ev.data;
-        if (ev.event === 'message_start') mergeUsage(d.message && d.message.usage);
-        else if (ev.event === 'content_block_delta' && d.delta && d.delta.type === 'text_delta') {
-          out += d.delta.text;
-          onDelta(d.delta.text);
-        } else if (ev.event === 'message_delta') {
-          mergeUsage(d.usage);
-          if (d.delta && d.delta.stop_reason) stopReason = d.delta.stop_reason;
-        } else if (ev.event === 'error') {
-          throw new Error((d.error && d.error.message) || "Errore dall'API durante la risposta");
+      for (let step = 0; step < MAX_STEPS; step++) {
+        const body = {
+          model,
+          max_tokens: maxTokens || 8192,
+          system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+          messages: [...this.history, ...turn],
+          stream: true,
+        };
+        if (tools && tools.length) body.tools = tools;
+
+        let res;
+        try {
+          res = await fetch(`${API_BASE}/messages`, {
+            method: 'POST',
+            headers: headers(apiKey),
+            body: JSON.stringify(body),
+            signal: this.controller.signal,
+          });
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
+          throw new Error(`Impossibile raggiungere l'API di Anthropic: ${e.message}`);
+        }
+        if (!res.ok) throw await apiError(res);
+
+        let startedText = false;
+        const r = await readMessage(res.body, (t) => {
+          if (!startedText && fullText && !fullText.endsWith('\n')) {
+            fullText += '\n\n';
+            onDelta('\n\n');
+          }
+          startedText = true;
+          fullText += t;
+          onDelta(t);
+        });
+        for (const k of Object.keys(usage)) usage[k] += r.usage[k] || 0;
+        const stepCost = costUsdFor(model, r.usage);
+        if (stepCost == null) costKnown = false;
+        else costUsd += stepCost;
+        stopReason = r.stopReason;
+        turn.push({ role: 'assistant', content: r.blocks.length ? r.blocks : [{ type: 'text', text: '(risposta vuota)' }] });
+
+        if (r.stopReason !== 'tool_use' || !runTool) break;
+        const results = [];
+        for (const b of r.blocks.filter((x) => x.type === 'tool_use')) {
+          if (onTool) onTool(b.name, b.input);
+          const out = await runTool(b.name, b.input);
+          results.push({ type: 'tool_result', tool_use_id: b.id, content: out.text, ...(out.isError ? { is_error: true } : {}) });
+        }
+        turn.push({ role: 'user', content: results });
+        if (step === MAX_STEPS - 1) {
+          turn.push({ role: 'assistant', content: [{ type: 'text', text: '(limite di passaggi raggiunto)' }] });
         }
       }
     } catch (e) {
-      if (e.name !== 'AbortError') {
-        this.controller = null;
-        throw e;
-      }
+      this.controller = null;
+      if (e.name !== 'AbortError') throw e;
       stopped = true;
+      // Turno interrotto: in cronologia resta solo il testo, senza blocchi incompleti.
+      this.history.push({ role: 'user', content: text });
+      this.history.push({ role: 'assistant', content: fullText || '(risposta interrotta)' });
+      return { text: fullText, stopped, usage, costUsd: costKnown ? round(costUsd) : null };
     }
     this.controller = null;
-
-    // La cronologia tiene anche le risposte interrotte, cosi' i turni restano alternati.
-    this.history.push({ role: 'user', content: text });
-    this.history.push({ role: 'assistant', content: out || '(risposta interrotta)' });
-
-    return { text: out, stopped, stopReason, usage, costUsd: costUsd(model, usage) };
+    this.history.push(...turn);
+    return { text: fullText, stopped, stopReason, usage, costUsd: costKnown ? round(costUsd) : null };
   }
 }
 
-module.exports = { ApiEngine, listModels, readSse };
+function round(v) {
+  return Math.round(v * 1e6) / 1e6;
+}
+
+module.exports = { ApiEngine, listModels, readSse, readMessage };

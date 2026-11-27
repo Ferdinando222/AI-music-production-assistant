@@ -128,7 +128,7 @@ function addMsg(role, text) {
   el.className = `msg ${role}`;
   if (role === 'user') el.textContent = text;
   else {
-    el.innerHTML = '<div class="body"></div>';
+    el.innerHTML = '<div class="toollog"></div><div class="body"></div>';
     el.querySelector('.body').innerHTML = md(text);
   }
   $('messages').append(el);
@@ -230,6 +230,13 @@ async function send() {
         if (ev.t === 'delta') {
           acc += ev.text;
           render();
+        } else if (ev.t === 'tool') {
+          const row = document.createElement('div');
+          row.textContent = ev.label;
+          el.querySelector('.toollog').append(row);
+          scrollDown();
+        } else if (ev.t === 'live') {
+          setLive(ev);
         } else if (ev.t === 'done') {
           body.innerHTML = md(acc || (ev.stopped ? '_Risposta interrotta._' : ''));
           let info = ev.model || '';
@@ -254,6 +261,31 @@ async function send() {
     updateMeta();
     scrollDown();
     $('input').focus();
+  }
+}
+
+// ---------- collegamento con Live ----------
+
+function setLive(st) {
+  const el = $('liveStatus');
+  if (!state || !state.useProject) {
+    el.className = 'live';
+    el.textContent = 'Progetto non usato';
+    el.title = '';
+    return;
+  }
+  el.className = `live ${st.connected ? 'on' : 'off'}`;
+  el.textContent = st.connected ? `Live: ${st.headline}` : 'Live non collegato';
+  el.title = st.connected ? '' : (st.error || '');
+}
+
+async function refreshLive() {
+  if (!state || !state.useProject) return setLive({});
+  $('liveStatus').textContent = 'Live: controllo…';
+  try {
+    setLive(await getJson('/api/live'));
+  } catch (e) {
+    setLive({ connected: false, error: e.message });
   }
 }
 
@@ -310,9 +342,21 @@ async function init() {
   }
   fillSelect($('mode'), Object.entries(state.modes).map(([id, label]) => ({ id, label })), state.mode);
   $('engine').value = state.engine;
+  $('useProject').checked = state.useProject;
   await loadModels();
   renderSettings();
   updateMeta();
+  refreshLive();
+
+  $('useProject').addEventListener('change', async (e) => {
+    try {
+      await applySettings({ useProject: e.target.checked });
+      refreshLive();
+    } catch (er) {
+      notice(er.message);
+    }
+  });
+  $('liveRefresh').addEventListener('click', refreshLive);
 
   $('mode').addEventListener('change', (e) => applySettings({ mode: e.target.value }).catch((er) => notice(er.message)));
   $('engine').addEventListener('change', async (e) => {

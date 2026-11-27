@@ -85,7 +85,9 @@ class SubscriptionEngine {
     }
   }
 
-  send({ text, model, claudePath, onDelta }) {
+  // mcpConfigFile: file con il server MCP del plugin (strumenti su Live), o null per non darli.
+  // allowedTools: nomi completi degli strumenti MCP che Claude puo' usare senza chiedere.
+  send({ text, model, claudePath, mcpConfigFile, allowedTools, onDelta }) {
     return new Promise((resolve, reject) => {
       const exe = findClaude(claudePath);
       const args = [
@@ -94,12 +96,16 @@ class SubscriptionEngine {
         '--verbose',
         '--include-partial-messages',
         '--system-prompt-file', this.systemPromptFile,
+        // Nessuno strumento di Claude Code (file, terminale...): solo quelli del plugin.
         '--tools', '',
         '--strict-mcp-config',
-        '--max-turns', '2',
+        '--max-turns', '10',
       ];
+      if (mcpConfigFile) args.push('--mcp-config', mcpConfigFile);
       if (model && model !== 'default') args.push('--model', model);
       if (this.sessionId) args.push('--resume', this.sessionId);
+      // Messo per ultimo perche' accetta piu' valori di seguito.
+      if (mcpConfigFile && allowedTools && allowedTools.length) args.push('--allowedTools', ...allowedTools);
 
       // Senza queste variabili Claude Code usa il login dell'abbonamento e non una chiave API.
       const env = { ...process.env };
@@ -125,6 +131,13 @@ class SubscriptionEngine {
       let result = null;
       let errorKind = null;
       let stderr = '';
+      // Tra un messaggio e l'altro (prima e dopo l'uso di uno strumento) va una riga vuota.
+      const separate = () => {
+        if (out && !out.endsWith('\n')) {
+          out += '\n\n';
+          onDelta('\n\n');
+        }
+      };
 
       const reader = lineReader((line) => {
         let ev;
@@ -140,6 +153,7 @@ class SubscriptionEngine {
           const e = ev.event;
           if (e.type === 'message_start') deltasThisMessage = false;
           if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta') {
+            if (!deltasThisMessage) separate();
             deltasThisMessage = true;
             out += e.delta.text;
             onDelta(e.delta.text);
@@ -150,6 +164,7 @@ class SubscriptionEngine {
           if (!deltasThisMessage && !ev.error && Array.isArray(ev.message.content)) {
             const t = ev.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
             if (t) {
+              separate();
               out += t;
               onDelta(t);
             }
