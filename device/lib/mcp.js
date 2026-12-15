@@ -30,7 +30,7 @@ function createMcpHandler({ version, callTool }) {
             protocolVersion: (params && params.protocolVersion) || '2025-06-18',
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'producer-assistant-live', version },
-            instructions: 'Strumenti di sola lettura sul progetto aperto in Ableton Live.',
+            instructions: 'Read-only tools for the project open in Ableton Live.',
           };
           break;
         case 'ping':

@@ -233,3 +233,19 @@ button.small { padding: 2px 8px; font-size: 11px; }
 .proposal .res.ko { color: var(--error); }
 .proposal .res.skip { color: var(--muted); }
 .proposal .pstatus { color: var(--muted); font-size: 12px; }
+
+#meters { background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 12px; max-height: 55vh; overflow-y: auto; }
+#meters .row + .row, #meters .readout + .row { margin-top: 8px; }
+.readout { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+.readout > div { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+.readout .k { display: block; color: var(--muted); font-size: 11px; }
+.readout .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.readout .u { color: var(--muted); font-size: 11px; margin-left: 4px; }
+#capResults table { border-collapse: collapse; margin-top: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+#capResults th, #capResults td { border: 1px solid var(--line); padding: 3px 8px; text-align: right; }
+#capResults th:first-child, #capResults td:first-child { text-align: left; color: var(--muted); }
+#capResults th { background: var(--panel-2); }
+#capResults .bands td, #capResults .bands th { padding: 3px 5px; }
+
+button.ghost.active { border-color: var(--accent); color: var(--accent); }
+button.ghost.active::before { content: "● "; }

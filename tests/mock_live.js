@@ -5,6 +5,7 @@
 // per provare che il ponte le ricompone bene.
 
 const net = require('net');
+const { display, range, quantized } = require('./param_display');
 
 const SLOTS = 8;
 
@@ -38,9 +39,12 @@ function initialState() {
           { pitch: 41, start_time: 3, duration: 0.75, velocity: 90, mute: false },
         ] }]]),
         devices: [
-          { name: 'Wavetable', class_name: 'InstrumentVector', params: [
-            { name: 'Device On', value: 1, min: 0, max: 1, value_string: 'On' },
-            { name: 'Filter 1 Freq', value: 0.53, min: 0, max: 1, value_string: '1.20 kHz' },
+          { name: 'Wavetable', class_name: 'InstrumentVector', type: 'instrument', params: [
+            { name: 'Device On', kind: 'onoff', value: 1 },
+            { name: 'Filter 1 Freq', kind: 'freq', value: 0.5927 },
+            { name: 'Filter 1 Res', kind: 'percent', value: 0.2 },
+            { name: 'Amp Attack', kind: 'time', value: 0 },
+            { name: 'Filter 1 Type', kind: 'enum', items: ['Lowpass', 'Highpass', 'Bandpass', 'Notch', 'Morph'], value: 0 },
           ] },
           { name: 'EQ Eight', class_name: 'Eq8', params: [] },
         ],
@@ -65,6 +69,14 @@ const BROWSER = {
 
 function createLive() {
   const st = initialState();
+  // Mixer: una traccia return e il master; ogni traccia ha una mandata per ogni return.
+  st.returns = [{ name: 'A-Reverb', volume: 0.85, panning: 0, mute: false, solo: false, sends: [] }];
+  st.master = { name: 'Master', volume: 0.85, panning: 0 };
+  const normSends = (t) => {
+    t.sends = st.returns.map((r, i) => ({ index: i, name: r.name, value: ((t.sends || []).find((s) => s.index === i) || {}).value || 0 }));
+    t.solo = Boolean(t.solo);
+  };
+  st.tracks.forEach(normSends);
 
   const track = (i) => {
     const t = st.tracks[i];
@@ -97,8 +109,8 @@ function createLive() {
         arrangement_clips: t.arrangement.map((c) => ({ name: c.name, start_time: c.start_time, end_time: c.end_time, length: c.length, is_midi_clip: true, ...(includeNotes ? { notes: c.notes, note_count: c.notes.length } : {}) })),
       })),
       scenes: st.scenes.map((s, index) => ({ index, name: s.name })),
-      return_tracks: [{ index: 0, name: 'A-Reverb', devices: [{ name: 'Reverb' }] }],
-      master_track: { volume: 0.85, devices: [{ name: 'Limiter' }] },
+      return_tracks: st.returns.map((r, index) => ({ index, name: r.name, devices: [{ name: 'Reverb' }] })),
+      master_track: { volume: st.master.volume, devices: [{ name: 'Limiter' }] },
       cue_points: st.cues.slice().sort((a, b) => a.time - b.time),
     };
   }
@@ -116,13 +128,20 @@ function createLive() {
         const t = track(p.track_index);
         const d = t.devices[p.device_index];
         if (!d) throw new Error('Device index out of range');
-        return { track_index: p.track_index, device: { index: p.device_index, name: d.name, class_name: d.class_name, parameters: d.params.map((x, index) => ({ index, ...x })) } };
+        return {
+          track_index: p.track_index,
+          device: {
+            index: p.device_index, name: d.name, class_name: d.class_name, type: d.type,
+            parameters: d.params.map((x, index) => ({ index, name: x.name, value: x.value, ...range(x), is_quantized: quantized(x), value_string: display(x, x.value) })),
+          },
+        };
       }
       case 'create_midi_track':
       case 'create_audio_track': {
         const midi = cmd.type === 'create_midi_track';
         const t = { name: `${st.tracks.length + 1}-${midi ? 'MIDI' : 'Audio'}`, midi, mute: false, volume: 0.85, panning: 0, sends: [], slots: emptySlots(), devices: [], arrangement: [] };
         const index = p.index == null || p.index < 0 ? st.tracks.length : p.index;
+        normSends(t);
         st.tracks.splice(index, 0, t);
         return { index, name: t.name };
       }
@@ -168,7 +187,7 @@ function createLive() {
         if (!prm) throw new Error('Parameter index out of range');
         const old = prm.value;
         prm.value = p.value;
-        return { name: prm.name, old_value: old, value: p.value, min: prm.min, max: prm.max };
+        return { name: prm.name, old_value: old, value: p.value, ...range(prm) };
       }
       default:
         throw new Error(`Unknown command: ${cmd.type}`);

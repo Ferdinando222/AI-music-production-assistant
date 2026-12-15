@@ -60,7 +60,7 @@ process.stdin.on('end', async () => {
     const init = await mcpCall(mcp, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mock', version: '1' } }, 1);
     const list = await mcpCall(mcp, 'tools/list', {}, 2);
     const call = await mcpCall(mcp, 'tools/call', { name: 'get_clip_notes', arguments: { track_index: 1, slot_index: 0 } }, 3);
-    say(`MCP ${init.result.serverInfo.name}, ${list.result.tools.length} strumenti. ${call.result.content[0].text.split('\n')[0]}`);
+    say(`MCP ${init.result.serverInfo.name}, ${list.result.tools.length} tools. ${call.result.content[0].text.split('\n')[0]}`);
   }
   emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: session, total_cost_usd: 0.0123 });
 });

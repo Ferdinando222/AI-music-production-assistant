@@ -31,7 +31,7 @@ const err = (actions) => {
 
 // Slot libero scelto da solo, lunghezza in battute col metro 3/4.
 let p = plan([{ type: 'create_clip', track: 'kick', length_bars: 2, notes: [{ pitch: 'C1', start: 0, duration: 0.25 }] }], snap);
-assert.strictEqual(p[0].text, 'Crea la clip su "Kick", slot 1, 2 battute, 1 nota (C1)');
+assert.strictEqual(p[0].text, 'Create clip on "Kick", slot 1, 2 bars, 1 note (C1)');
 assert.strictEqual(p[0].action.length, 6);
 assert.deepStrictEqual(p[0].action.notes[0], { pitch: 36, start_time: 0, duration: 0.25, velocity: 100, mute: false });
 
@@ -43,21 +43,21 @@ p = plan([
   { type: 'delete_clip', track: 0, slot: 0 },
 ], snap);
 assert.deepStrictEqual(p.map((x) => x.text), [
-  'Crea la traccia MIDI "Lead" in fondo',
-  'Crea la clip "Hook" su "Lead", slot 2, 1 battuta, 0 note',
-  'Aggiunge 1 nota (C4) alla clip "Hook" ("Lead", slot 2)',
-  'Elimina la clip "Groove" ("Kick", slot 0)',
+  'Create MIDI track "Lead" at the end',
+  'Create clip "Hook" on "Lead", slot 2, 1 bar, 0 notes',
+  'Add 1 note (C4) to clip "Hook" ("Lead", slot 2)',
+  'Delete clip "Groove" ("Kick", slot 0)',
 ]);
 assert.strictEqual(p[3].danger, true, 'eliminare e\' segnalato');
 
-assert.match(err([{ type: 'create_clip', track: 'Vox', length_bars: 1 }]), /Azione 1: la traccia "Vox" e' audio/);
-assert.match(err([{ type: 'add_notes', track: 'Kick', slot: 1, notes: [] }]), /nello slot 1 di "Kick" non c'e' una clip/);
-assert.match(err([{ type: 'rename_track', track: 'Synth', name: 'x' }]), /non trovo la traccia "Synth"/);
-assert.match(err([{ type: 'create_clip', track: 'Kick', slot: 0, length_bars: 1 }]), /slot 0 di "Kick" e' gia' occupato da "Groove"/);
-assert.match(err([{ type: 'create_clip', track: 'Kick', length_bars: 1, notes: [{ pitch: 'H2', start: 0, duration: 1 }] }]), /nota 1: altezza non valida/);
-assert.match(err([{ type: 'set_tempo', bpm: 5 }]), /tempo non valido/);
-assert.match(err([{ type: 'set_parameter', track: 'Kick', device: 3, parameter: 'Volume', value: 1 }]), /"Kick" non ha il dispositivo 3/);
-assert.match(err([{ type: 'explode' }]), /tipo sconosciuto "explode"/);
-assert.match(err([]), /non contiene azioni/);
+assert.match(err([{ type: 'create_clip', track: 'Vox', length_bars: 1 }]), /Action 1: track "Vox" is audio/);
+assert.match(err([{ type: 'add_notes', track: 'Kick', slot: 1, notes: [] }]), /slot 1 of "Kick" does not contain a clip/);
+assert.match(err([{ type: 'rename_track', track: 'Synth', name: 'x' }]), /could not find track "Synth"/);
+assert.match(err([{ type: 'create_clip', track: 'Kick', slot: 0, length_bars: 1 }]), /slot 0 of "Kick" is already occupied by "Groove"/);
+assert.match(err([{ type: 'create_clip', track: 'Kick', length_bars: 1, notes: [{ pitch: 'H2', start: 0, duration: 1 }] }]), /note 1: invalid pitch/);
+assert.match(err([{ type: 'set_tempo', bpm: 5 }]), /invalid tempo/);
+assert.match(err([{ type: 'set_parameter', track: 'Kick', device: 3, parameter: 'Volume', value: 1 }]), /"Kick" does not have device 3/);
+assert.match(err([{ type: 'explode' }]), /unknown type "explode"/);
+assert.match(err([]), /proposal contains no actions/);
 
 console.log('Test delle azioni passati.');

@@ -1,84 +1,78 @@
 # Producer Assistant
 
-Un assistente di produzione musicale che vive dentro Ableton Live come dispositivo Max for Live e usa Claude di Anthropic per aiutarti con arrangiamento, scrittura MIDI, sound design e mix.
+A music-production assistant that lives inside Ableton Live as a Max for Live device and uses Anthropic Claude to help with arrangement, MIDI writing, sound design, and mixing.
 
-*English summary: a Max for Live device that opens a chat with Claude inside Ableton Live. It runs on your own Claude subscription (through Claude Code) or on your own Anthropic API key, and you can pick the model per message. Phase 3 of 6: it reads your Live set and proposes changes (tracks, clips, notes, tempo, locators, devices, parameters) that you review and apply with one click.*
+> Independent project, unaffiliated with Anthropic or Ableton. "Claude" and "Ableton Live" are trademarks of their respective owners.
 
-> Progetto indipendente, non affiliato ad Anthropic o ad Ableton. "Claude" e "Ableton Live" sono marchi dei rispettivi proprietari.
+## Status
 
-## Stato
+Phase 2 of 6: the chat inside Live reads the open project (tracks, clips, notes, devices, parameters, and locators) but does not modify it yet.
 
-Fase 3 di 6: la chat dentro Live legge il progetto aperto e propone modifiche (tracce, clip, note, tempo, locator, strumenti, parametri). Le vedi in anteprima e le esegui con Applica.
-
-| Fase | Contenuto | Stato |
+| Phase | Content | Status |
 | --- | --- | --- |
-| 1 | Chat dentro Live, due motori, scelta del modello | funziona in Live |
-| 2 | Lettura del progetto (tracce, clip, note, dispositivi, marker) | funziona in Live |
-| 3 | Azioni sul set con anteprima e Applica | da provare in Live |
-| 4 | Mix: misure audio dal Master e consigli | da fare |
-| 5 | Sound design sui dispositivi di Live | da fare |
-| 6 | Rifinitura e pacchetto da installare | da fare |
+| 1 | Chat inside Live, two engines, model selection | tested in Live |
+| 2 | Project reading (tracks, clips, notes, devices, locators) | tested in Live |
+| 3 | Set actions with preview and Apply | planned |
+| 4 | Mix measurements from the Master and advice | planned |
+| 5 | Sound design for Live devices | planned |
+| 6 | Refinement and installable package | planned |
 
-## Requisiti
+## Requirements
 
-- Ableton Live 12.2 o successivo con Max for Live (Suite, oppure Standard con l'add-on). Da Live 12.2 il Max incluso è Max 9.
-- Lo script [AbletonMCP](https://github.com/ahujasid/ableton-mcp) scelto come Control Surface in Live (Preferenze → Link, Tempo & MIDI, Input e Output su None). Il plugin lo usa come ponte per leggere il progetto: senza, la chat funziona ma non vede il set.
-- Almeno uno dei due motori:
-  - **Abbonamento**: [Claude Code](https://code.claude.com) installato e collegato al tuo account Claude (Pro, Max, ...). L'uso conta nei limiti del tuo piano.
-  - **Chiave API**: una chiave della [Claude Console](https://platform.claude.com), pagata a consumo.
+- Ableton Live 12.2 or later with Max for Live (Suite, or Standard with the add-on). Starting with Live 12.2, bundled Max is Max 9.
+- The [AbletonMCP](https://github.com/ahujasid/ableton-mcp) script configured as a Control Surface in Live (Preferences → Link, Tempo & MIDI, Input and Output set to None). The plugin uses it as a bridge to read the project; without it, chat works but cannot see the set.
+- At least one of the two engines:
+  - **Subscription**: [Claude Code](https://code.claude.com) installed and connected to your Claude account (Pro, Max, ...). Usage counts toward your plan limits.
+  - **API key**: a key from the [Claude Console](https://platform.claude.com), billed on demand.
 
-Ogni persona usa il proprio account Claude o la propria chiave. Il plugin non chiede e non salva password: per il motore Abbonamento usa il Claude Code che hai installato e collegato tu.
+Each person uses their own Claude account or API key. The plugin does not request or save passwords. The Subscription engine uses the Claude Code installation and login you configure.
 
-## Installazione
+## Installation
 
-1. Scarica il repository e tieni intera la cartella `device`: il file `.amxd` usa gli script che ha accanto.
-2. Solo per il motore Abbonamento, la prima volta apri un terminale, scrivi `claude` e fai `/login` con il tuo account.
-3. In Live trascina `device/Producer Assistant.amxd` sulla traccia Master. Il suono passa senza modifiche.
-4. Premi **Apri assistente**. Se la finestra resta vuota, usa **Apri nel browser**.
+1. Download the repository and keep the entire `device` folder: the `.amxd` file uses the scripts next to it.
+2. For the Subscription engine only, open a terminal the first time, run `claude`, and use `/login` with your account.
+3. In Live, drag `device/Producer Assistant.amxd` onto the Master track. Audio passes through unchanged.
+4. Click **Open Assistant**. If the window remains empty, use **Open in Browser**.
 
-## Uso
+## Usage
 
-- **Usa il progetto**: a ogni messaggio Claude riceve il riassunto del set (solo se è cambiato) e, quando serve, legge note e parametri con gli strumenti di lettura. Accanto vedi se Live è collegato.
-- **Modifiche**: quando chiedi di creare o cambiare qualcosa, Claude prepara una proposta. Nella chat compare l'elenco delle azioni con **Applica** e **Scarta**; niente cambia finché non premi Applica. Le azioni partono in ordine e la prima che fallisce ferma le altre. L'esito torna a Claude con il messaggio successivo. Per annullare usa Ctrl+Z in Live.
-- **Modalità**: Arrangiamento, Scrittura MIDI, Sound design, Mix, Consigli. Cambia il tipo di aiuto che ricevi.
-- **Motore**: Abbonamento (Claude Code) o Chiave API.
-- **Modello**: con l'abbonamento Opus, Sonnet, Haiku o Fable (se il piano lo include); con la chiave API l'elenco arriva dall'API.
-- **Impostazioni**: percorso di Claude Code (di solito lo trova da solo) e chiave API. Restano in un file nella tua cartella utente, mai nel set di Live:
+- **Use Project**: for each message, Claude receives a set summary (only when it changes) and, where necessary, reads notes and parameters with the reading tools. The Live connection status appears beside it.
+- **Mode**: Arrangement, MIDI Writing, Sound Design, Mix, Advice. This changes the kind of help you receive.
+- **Engine**: Subscription (Claude Code) or API Key.
+- **Model**: with a subscription, Opus, Sonnet, Haiku, or Fable (if your plan includes it); with an API key, the list comes from the API.
+- **Settings**: Claude Code path (usually detected automatically) and API key. These remain in a file in your user folder, never in the Live set:
   - Windows: `%APPDATA%\ProducerAssistant\config.json`
   - macOS: `~/Library/Application Support/ProducerAssistant/config.json`
 
-Con il motore Chiave API ogni risposta mostra il costo stimato e la finestra il totale della sessione.
+With the API Key engine, every response shows an estimated cost and the window shows the session total.
 
-## Come funziona
+## How It Works
 
 ```
-Live ── dispositivo Max for Live ── node.script (pa_main.js)
-                                       ├─ server locale 127.0.0.1 ── jweb (la chat)
-                                       ├─ motore Abbonamento: claude -p (Claude Code) ── strumenti via MCP (/mcp)
-                                       ├─ motore Chiave API: API di Anthropic ── strumenti via tool use
-                                       └─ ponte con Live: script AbletonMCP sulla porta 9877
+Live ── Max for Live device ── node.script (pa_main.js)
+                              ├─ local server 127.0.0.1 ── jweb (chat)
+                              ├─ Subscription engine: claude -p (Claude Code) ── tools via MCP (/mcp)
+                              ├─ API Key engine: Anthropic API ── tools via tool use
+                              └─ Live bridge: AbletonMCP script on port 9877
 ```
 
-Gli strumenti sono gli stessi per i due motori: riassunto del progetto, note di una clip in Session o in Arrangement, parametri di un dispositivo, contenuto del browser di Live e `propose_changes` per proporre modifiche.
+The reading tools are the same for both engines: project summary, notes from a Session or Arrangement clip, and device parameters.
 
-Azioni che una proposta puo' contenere: creare tracce MIDI e audio, rinominare tracce, cambiare il tempo, creare clip con note, aggiungere o sostituire note, rinominare o eliminare clip, copiare clip in Arrangement, creare locator, caricare strumenti ed effetti dal browser, regolare i parametri dei dispositivi.
+The server listens only on 127.0.0.1 and rejects requests without the token generated at startup, so no website can use the plugin. There are no npm dependencies: the Node.js included with Max is sufficient.
 
-Il server ascolta solo su 127.0.0.1 e rifiuta le richieste senza il token generato a ogni avvio, così nessun sito web può usare il plugin. Nessuna dipendenza npm: basta il Node.js incluso in Max.
-
-## Sviluppo
+## Development
 
 ```bash
-node tests/smoke.test.js          # prova i due motori con un finto Live, un finto Claude Code e una finta API
-node tests/actions.test.js        # prova la verifica delle proposte di modifica
-node device/pa_main.js --open     # apre la chat nel browser, senza Live
-python3 tools/build_device.py     # rigenera device/Producer Assistant.amxd dal patch in codice
+node tests/smoke.test.js          # tests both engines with mock Live, mock Claude Code, and mock API
+node device/pa_main.js --open     # opens chat in the browser without Live
+python3 tools/build_device.py     # rebuilds device/Producer Assistant.amxd from the code patch
 ```
 
-## Problemi noti
+## Known Issues
 
-- Il dispositivo si avvia solo con il motore audio di Live acceso.
-- Il motore Abbonamento avvia Claude Code a ogni messaggio, quindi la risposta parte qualche secondo dopo rispetto all'API.
+- The device starts only when Live's audio engine is running.
+- The Subscription engine launches Claude Code for every message, so the response starts a few seconds later than with the API.
 
-## Licenza
+## License
 
 [MIT](LICENSE)

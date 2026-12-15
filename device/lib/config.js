@@ -21,10 +21,11 @@ function configDir() {
 }
 
 const DEFAULTS = {
-  engine: 'subscription', // 'subscription' (Claude Code + abbonamento) oppure 'api'
+  engine: 'subscription', // 'subscription' (Claude Code + subscription) or 'api'
   models: { subscription: 'sonnet', api: 'claude-sonnet-5-5' },
   mode: 'consigli',
-  useProject: true, // manda a Claude lo stato del progetto aperto in Live
+  useProject: true, // send Claude the open Live project state
+  pinned: false, // keep chat window on top of Live
   apiKey: '',
   claudePath: '',
   maxTokens: 8192,

@@ -16,16 +16,16 @@ function headers(apiKey) {
 }
 
 async function apiError(res) {
-  let msg = `Errore ${res.status}`;
+  let msg = `Error ${res.status}`;
   try {
     const j = await res.json();
     if (j && j.error && j.error.message) msg = j.error.message;
   } catch (_) { /* corpo non JSON */ }
-  if (res.status === 401) return new Error('Chiave API non valida. Controllala nelle impostazioni.');
-  if (res.status === 403) return new Error(`Accesso negato dall'API: ${msg}`);
-  if (res.status === 404) return new Error(`Modello non trovato o non disponibile: ${msg}`);
-  if (res.status === 429) return new Error('Troppe richieste o limite di spesa raggiunto. Riprova tra poco.');
-  if (res.status === 529) return new Error("L'API e' sovraccarica. Riprova tra poco.");
+  if (res.status === 401) return new Error('Invalid API key. Check it in Settings.');
+  if (res.status === 403) return new Error(`API access denied: ${msg}`);
+  if (res.status === 404) return new Error(`Model not found or unavailable: ${msg}`);
+  if (res.status === 429) return new Error('Too many requests or spending limit reached. Try again shortly.');
+  if (res.status === 529) return new Error('The API is overloaded. Try again shortly.');
   return new Error(msg);
 }
 
@@ -55,7 +55,7 @@ async function* readSse(body) {
 let modelCache = { key: '', at: 0, list: [] };
 
 async function listModels(apiKey) {
-  if (!apiKey) throw new Error('Manca la chiave API. Inseriscila nelle impostazioni.');
+  if (!apiKey) throw new Error('Missing API key. Enter it in Settings.');
   if (modelCache.key === apiKey && Date.now() - modelCache.at < 10 * 60 * 1000) return modelCache.list;
   const res = await fetch(`${API_BASE}/models?limit=100`, { headers: headers(apiKey) });
   if (!res.ok) throw await apiError(res);
@@ -118,7 +118,7 @@ async function readMessage(body, onText) {
       mergeUsage(d.usage);
       if (d.delta && d.delta.stop_reason) stopReason = d.delta.stop_reason;
     } else if (ev.event === 'error') {
-      throw new Error((d.error && d.error.message) || "Errore dall'API durante la risposta");
+      throw new Error((d.error && d.error.message) || 'Error from the API during the response');
     }
   }
   return { blocks: blocks.filter((b) => b && b.type !== 'unknown'), usage, stopReason };

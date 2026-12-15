@@ -8,7 +8,7 @@ const net = require('net');
 const DEFAULT_PORT = Number(process.env.PA_LIVE_PORT) || 9877;
 
 const NOT_CONNECTED =
-  "Live non risponde. In Live apri Preferenze → Link, Tempo & MIDI e scegli AbletonMCP come Control Surface (Input e Output su None).";
+  "Live is not responding. In Live, open Preferences → Link, Tempo & MIDI and choose AbletonMCP as the Control Surface (set Input and Output to None).";
 
 class LiveBridge {
   constructor({ host = '127.0.0.1', port = DEFAULT_PORT, timeoutMs = 15000 } = {}) {
@@ -38,7 +38,7 @@ class LiveBridge {
       const s = net.createConnection({ host: this.host, port: this.port });
       const onError = (e) => {
         s.destroy();
-        reject(e.code === 'ECONNREFUSED' ? new Error(NOT_CONNECTED) : new Error(`Collegamento con Live non riuscito: ${e.message}`));
+        reject(e.code === 'ECONNREFUSED' ? new Error(NOT_CONNECTED) : new Error(`Connection to Live failed: ${e.message}`));
       };
       s.once('error', onError);
       s.once('connect', () => {
@@ -79,13 +79,13 @@ class LiveBridge {
         } catch (_) {
           return; // risposta non ancora completa
         }
-        if (msg.status === 'error') finish(new Error(msg.message || 'Errore da Live'));
+        if (msg.status === 'error') finish(new Error(msg.message || 'Error from Live'));
         else finish(null, msg.result);
       };
-      const onClose = () => finish(new Error('Live ha chiuso il collegamento'));
+      const onClose = () => finish(new Error('Live closed the connection'));
       const timer = setTimeout(() => {
         s.destroy();
-        finish(new Error('Live non ha risposto in tempo'));
+        finish(new Error('Live did not respond in time'));
       }, this.timeoutMs);
       s.on('data', onData);
       s.once('close', onClose);

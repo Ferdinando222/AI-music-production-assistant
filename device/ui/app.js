@@ -141,15 +141,15 @@ function addTools(el, rawText, info) {
   tools.className = 'tools';
   const copy = document.createElement('button');
   copy.className = 'ghost';
-  copy.textContent = 'Copia';
+  copy.textContent = 'Copy';
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(rawText);
-      copy.textContent = 'Copiato';
+      copy.textContent = 'Copied';
     } catch (_) {
-      copy.textContent = 'Copia non riuscita';
+      copy.textContent = 'Copy failed';
     }
-    setTimeout(() => { copy.textContent = 'Copia'; }, 1500);
+    setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
   });
   tools.append(copy);
   if (info) {
@@ -180,8 +180,8 @@ function notice(text) {
 function updateMeta(extra) {
   if (!state) return;
   const parts = [];
-  if (state.engine === 'subscription') parts.push('Incluso nel tuo abbonamento (conta nei limiti del piano)');
-  else parts.push(`Costo sessione: ${money(state.sessionCostUsd || 0)}`);
+  if (state.engine === 'subscription') parts.push('Included in your subscription (counts toward plan limits)');
+  else parts.push(`Session cost: ${money(state.sessionCostUsd || 0)}`);
   if (extra) parts.push(extra);
   $('meta').textContent = parts.join(' · ');
 }
@@ -241,9 +241,9 @@ async function send() {
           renderProposal(el.querySelector('.proposals'), ev.proposal);
           scrollDown();
         } else if (ev.t === 'done') {
-          body.innerHTML = md(acc || (ev.stopped ? '_Risposta interrotta._' : ''));
+          body.innerHTML = md(acc || (ev.stopped ? '_Response interrupted._' : ''));
           let info = ev.model || '';
-          if (ev.stopped) info += ' · interrotta';
+          if (ev.stopped) info += ' · interrupted';
           if (typeof ev.costUsd === 'number') info += ` · ${money(ev.costUsd)}`;
           addTools(el, acc, info);
           if (typeof ev.sessionCostUsd === 'number') state.sessionCostUsd = ev.sessionCostUsd;
@@ -271,7 +271,7 @@ async function send() {
 
 function resultText(r) {
   if (r.ok) return r.detail ? `✓ ${r.detail}` : '✓';
-  if (r.skipped) return '– non eseguita';
+  if (r.skipped) return '– not executed';
   return `✗ ${r.error}`;
 }
 
@@ -288,7 +288,7 @@ function renderProposal(host, p) {
 
   const title = document.createElement('div');
   title.className = 'ptitle';
-  title.textContent = `Modifiche proposte${p.summary ? `: ${p.summary}` : ''}`;
+  title.textContent = `Proposed changes${p.summary ? `: ${p.summary}` : ''}`;
   const list = document.createElement('ol');
   for (const it of p.items) {
     const li = document.createElement('li');
@@ -307,7 +307,7 @@ function renderProposal(host, p) {
   if (p.status === 'pending' && p.saveHint) {
     const h = document.createElement('p');
     h.className = 'hint';
-    h.textContent = 'Consiglio: salva il set (Ctrl+S) prima di applicare.';
+    h.textContent = 'Tip: save the set (Ctrl+S) before applying.';
     card.append(h);
   }
 
@@ -315,26 +315,53 @@ function renderProposal(host, p) {
   row.className = 'row';
   if (p.status === 'pending') {
     const apply = document.createElement('button');
-    apply.textContent = 'Applica';
+    apply.textContent = 'Apply';
     const discard = document.createElement('button');
     discard.className = 'ghost';
-    discard.textContent = 'Scarta';
+    discard.textContent = 'Discard';
     apply.addEventListener('click', () => decide(p, 'apply', [apply, discard]));
     discard.addEventListener('click', () => decide(p, 'discard', [apply, discard]));
     row.append(apply, discard);
+  }
+  if (p.ab) {
+    // Confronto Prima/Dopo per le proposte di soli parametri e mixer.
+    const before = document.createElement('button');
+    const after = document.createElement('button');
+    before.textContent = 'Before';
+    after.textContent = 'After';
+    before.className = p.ab === 'before' ? '' : 'ghost';
+    after.className = p.ab === 'after' ? '' : 'ghost';
+    before.title = 'Restore the previous values';
+    after.title = 'Restore the proposed values';
+    before.addEventListener('click', () => compare(p, 'before', [before, after]));
+    after.addEventListener('click', () => compare(p, 'after', [before, after]));
+    row.append(before, after);
   }
   const status = document.createElement('span');
   status.className = 'pstatus';
   const ok = p.items.filter((it) => it.result && it.result.ok).length;
   status.textContent = {
-    pending: 'Niente cambia finché non premi Applica.',
-    applying: 'Applico…',
-    applied: 'Applicate. Per annullare usa Ctrl+Z in Live.',
-    partial: `Applicate ${ok} di ${p.items.length}: le altre non sono state eseguite.`,
-    discarded: 'Scartata: il set non è cambiato.',
+    pending: 'Nothing changes until you click Apply.',
+    applying: 'Applying…',
+    applied: p.ab
+      ? (p.ab === 'after' ? 'You are listening to the new version.' : 'You are listening to the previous sound.')
+      : 'Applied. To undo, use Ctrl+Z in Live.',
+    partial: `Applied ${ok} of ${p.items.length}: the remaining actions were not executed.`,
+    discarded: 'Discarded: the set has not changed.',
   }[p.status] || '';
   row.append(status);
   card.append(row);
+}
+
+async function compare(p, which, buttons) {
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const r = await postJson('/api/proposal/ab', { id: p.id, which });
+    renderProposal(null, r.proposal);
+  } catch (e) {
+    notice(e.message);
+    buttons.forEach((b) => { b.disabled = false; });
+  }
 }
 
 async function decide(p, action, buttons) {
@@ -352,24 +379,180 @@ async function decide(p, action, buttons) {
   }
 }
 
+// ---------- misure del mix ----------
+
+let meterTimer = null;
+let lastResults = { mix: null, reference: null };
+
+function f(v, digits = 1) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  const t = v.toFixed(digits);
+  return Number(t) === 0 ? (0).toFixed(digits) : t; // niente "-0.0"
+}
+
+function signed(v, digits = 1) {
+  const t = f(v, digits);
+  return t !== '—' && Number(t) > 0 ? `+${t}` : t;
+}
+
+function renderResults(results) {
+  lastResults = results;
+  const host = $('capResults');
+  const cols = [['Mix', results.mix], ['Riferimento', results.reference]].filter(([, r]) => r);
+  host.innerHTML = '';
+  $('askMix').hidden = !results.mix;
+  if (!cols.length) return;
+  const rows = [
+    ['Duration (s)', (r) => f(r.seconds, 0)],
+    ['Integrated (LUFS)', (r) => f(r.integrated)],
+    ['Short-term max (LUFS)', (r) => f(r.shortTermMax)],
+    ['Loudness range (LU)', (r) => f(r.lra)],
+    ['Peak (dBFS)', (r) => f(r.peak)],
+    ['Peak / loudness (dB)', (r) => f(r.plr)],
+    ['Correlation', (r) => f(r.correlation, 2)],
+    ['Side relative to Mid (dB)', (r) => f(r.sideToMidDb)],
+  ];
+  const t = document.createElement('table');
+  const head = document.createElement('tr');
+  head.innerHTML = '<th></th>';
+  for (const [name] of cols) {
+    const th = document.createElement('th');
+    th.textContent = name;
+    head.append(th);
+  }
+  t.append(head);
+  for (const [label, get] of rows) {
+    const tr = document.createElement('tr');
+    const td0 = document.createElement('td');
+    td0.textContent = label;
+    tr.append(td0);
+    for (const [, r] of cols) {
+      const td = document.createElement('td');
+      td.textContent = get(r);
+      tr.append(td);
+    }
+    t.append(tr);
+  }
+  host.append(t);
+
+  // Bande d'ottava, dB rispetto alla media
+  const bands = document.createElement('table');
+  bands.className = 'bands';
+  const hz = (cols[0][1].bands || []).map((b) => (b.hz >= 1000 ? `${b.hz / 1000}k` : `${Math.round(b.hz)}`));
+  const hr = document.createElement('tr');
+  hr.innerHTML = '<th>Bande (Hz), dB</th>';
+  hz.forEach((h) => {
+    const th = document.createElement('th');
+    th.textContent = h;
+    hr.append(th);
+  });
+  bands.append(hr);
+  for (const [name, r] of cols) {
+    const tr = document.createElement('tr');
+    const td0 = document.createElement('td');
+    td0.textContent = name;
+    tr.append(td0);
+    (r.bands || []).forEach((b) => {
+      const td = document.createElement('td');
+      td.textContent = signed(b.db);
+      tr.append(td);
+    });
+    bands.append(tr);
+  }
+  host.append(bands);
+}
+
+function renderMeter(st) {
+  const sig = $('meterSignal');
+  sig.className = `live ${st.available ? 'on' : 'off'}`;
+  sig.textContent = st.available ? 'signal from device' : 'no signal: start playback in Live';
+  const l = st.live || {};
+  $('mST').textContent = f(l.shortTerm);
+  $('mM').textContent = f(l.momentary);
+  $('mPk').textContent = f(l.peakHold);
+  $('mC').textContent = f(l.correlation, 2);
+  const cap = st.capture;
+  $('capStop').hidden = !cap;
+  $('capMix').hidden = Boolean(cap);
+  $('capRef').hidden = Boolean(cap);
+  if (cap) {
+    const s = Math.floor(cap.seconds);
+    $('capStatus').textContent = `Measuring ${cap.label === 'reference' ? 'reference' : 'mix'}… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  } else if ($('capStatus').dataset.keep !== '1') {
+    $('capStatus').textContent = '';
+  }
+  if (JSON.stringify(st.results) !== JSON.stringify(lastResults)) renderResults(st.results);
+}
+
+async function pollMeter() {
+  try {
+    renderMeter(await getJson('/api/meter'));
+  } catch (_) { /* il prossimo giro riprova */ }
+}
+
+function toggleMeters() {
+  const open = $('meters').hidden;
+  $('meters').hidden = !open;
+  clearInterval(meterTimer);
+  meterTimer = null;
+  if (open) {
+    pollMeter();
+    meterTimer = setInterval(pollMeter, 300);
+  }
+}
+
+async function startCapture(label) {
+  $('capStatus').dataset.keep = '';
+  try {
+    renderMeter(await postJson('/api/capture/start', { label }));
+  } catch (e) {
+    $('capStatus').dataset.keep = '1';
+    $('capStatus').textContent = e.message;
+  }
+}
+
+async function stopCapture() {
+  try {
+    const r = await postJson('/api/capture/stop');
+    renderMeter(r.status);
+    if (r.result && r.result.tooShort) {
+      $('capStatus').dataset.keep = '1';
+      $('capStatus').textContent = 'Measurement too short: let it run for a few more seconds.';
+    }
+  } catch (e) {
+    notice(e.message);
+  }
+}
+
+async function askMixAdvice() {
+  $('mode').value = 'mix';
+  try {
+    await applySettings({ mode: 'mix' });
+  } catch (_) { /* resta la modalita' attuale */ }
+  $('input').value = lastResults.reference
+    ? 'I measured the mix and the reference: compare them and tell me what to improve, in order of priority.'
+    : 'I just measured the mix: what should I improve, in order of priority?';
+  send();
+}
+
 // ---------- collegamento con Live ----------
 
 function setLive(st) {
   const el = $('liveStatus');
   if (!state || !state.useProject) {
     el.className = 'live';
-    el.textContent = 'Progetto non usato';
+    el.textContent = 'Project not in use';
     el.title = '';
     return;
   }
   el.className = `live ${st.connected ? 'on' : 'off'}`;
-  el.textContent = st.connected ? `Live: ${st.headline}` : 'Live non collegato';
+  el.textContent = st.connected ? `Live: ${st.headline}` : 'Live not connected';
   el.title = st.connected ? '' : (st.error || '');
 }
 
 async function refreshLive() {
   if (!state || !state.useProject) return setLive({});
-  $('liveStatus').textContent = 'Live: controllo…';
+  $('liveStatus').textContent = 'Live: checking…';
   try {
     setLive(await getJson('/api/live'));
   } catch (e) {
@@ -408,11 +591,11 @@ function renderSettings() {
   $('claudePath').value = state.claudePath || '';
   $('claudeHint').textContent = state.claudePath
     ? ''
-    : `Trovato: ${state.claudeDetected}. Serve aver fatto il login una volta (in un terminale: claude, poi /login).`;
+    : `Detected: ${state.claudeDetected}. You must log in once (in a terminal: claude, then /login).`;
   $('apiKey').value = '';
   $('apiKeyHint').textContent = state.hasApiKey
-    ? (state.apiKeyFromEnv ? 'Uso la chiave della variabile ANTHROPIC_API_KEY.' : 'Chiave salvata. Scrivine una nuova per sostituirla.')
-    : 'Nessuna chiave salvata. Si crea nella Claude Console; si paga a consumo, a parte rispetto all\'abbonamento.';
+    ? (state.apiKeyFromEnv ? 'Using the ANTHROPIC_API_KEY environment variable.' : 'Key saved. Enter a new key to replace it.')
+    : 'No key saved. Create one in the Claude Console; it is billed separately from the subscription.';
 }
 
 async function applySettings(patch) {
@@ -425,12 +608,25 @@ async function init() {
   try {
     state = await getJson('/api/state');
   } catch (e) {
-    notice(`Non riesco a collegarmi al plugin: ${e.message}. Riapri la finestra dal dispositivo in Live.`);
+    notice(`Cannot connect to the plugin: ${e.message}. Reopen the window from the Live device.`);
     return;
   }
   fillSelect($('mode'), Object.entries(state.modes).map(([id, label]) => ({ id, label })), state.mode);
   $('engine').value = state.engine;
   $('useProject').checked = state.useProject;
+  const showPin = () => {
+    $('pinBtn').classList.toggle('active', Boolean(state.pinned));
+    $('pinBtn').setAttribute('aria-pressed', String(Boolean(state.pinned)));
+  };
+  showPin();
+  $('pinBtn').addEventListener('click', async () => {
+    try {
+      await applySettings({ pinned: !state.pinned });
+      showPin();
+    } catch (e) {
+      notice(e.message);
+    }
+  });
   await loadModels();
   renderSettings();
   updateMeta();
@@ -445,6 +641,11 @@ async function init() {
     }
   });
   $('liveRefresh').addEventListener('click', refreshLive);
+  $('metersBtn').addEventListener('click', toggleMeters);
+  $('capMix').addEventListener('click', () => startCapture('mix'));
+  $('capRef').addEventListener('click', () => startCapture('reference'));
+  $('capStop').addEventListener('click', stopCapture);
+  $('askMix').addEventListener('click', askMixAdvice);
 
   $('mode').addEventListener('change', (e) => applySettings({ mode: e.target.value }).catch((er) => notice(er.message)));
   $('engine').addEventListener('change', async (e) => {
@@ -453,7 +654,7 @@ async function init() {
       await applySettings({ engine: e.target.value });
       await loadModels();
       if (state.engine === 'api' && !state.hasApiKey) {
-        notice('Per il motore Chiave API inserisci la chiave nelle Impostazioni.');
+        notice('For the API Key engine, enter your key in Settings.');
         $('settings').hidden = false;
       }
     } catch (er) {
@@ -471,7 +672,7 @@ async function init() {
       await applySettings(patch);
       renderSettings();
       if (state.engine === 'api') await loadModels();
-      notice('Impostazioni salvate.');
+      notice('Settings saved.');
     } catch (er) {
       notice(er.message);
     }
@@ -480,7 +681,7 @@ async function init() {
     try {
       await applySettings({ apiKey: '' });
       renderSettings();
-      notice('Chiave rimossa.');
+      notice('Key removed.');
     } catch (er) {
       notice(er.message);
     }
@@ -491,7 +692,7 @@ async function init() {
     state = await postJson('/api/reset');
     $('messages').innerHTML = '';
     notice('');
-    updateMeta('Nuova conversazione');
+    updateMeta('New conversation');
   });
 
   $('send').addEventListener('click', send);

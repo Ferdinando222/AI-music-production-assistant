@@ -16,9 +16,11 @@ const { LiveBridge } = require('./live_bridge');
 const { LiveTools, TOOLS } = require('./tools');
 const { createMcpHandler } = require('./mcp');
 const { headline, summarize } = require('./live_context');
-const { plan, execute } = require('./actions');
+const { plan, execute, RESTORABLE } = require('./actions');
+const { MixMeter, oneLine } = require('./loudness');
+const { MaxLive } = require('./max_live');
 
-const VERSION = '0.3.0';
+const VERSION = '0.5.0';
 const MCP_SERVER_NAME = 'live';
 
 const STATIC = {
@@ -59,7 +61,7 @@ function sha1(text) {
   return crypto.createHash('sha1').update(text).digest('hex');
 }
 
-function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, livePort } = {}) {
+function createServer({ uiDir, log = () => {}, onStatus = () => {}, onPin = () => {}, port = 0, livePort, meter = new MixMeter(), maxLive = new MaxLive() } = {}) {
   const token = crypto.randomBytes(16).toString('hex');
   let cfg = config.load();
 
@@ -69,7 +71,7 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
   const mcpConfigFile = path.join(config.configDir(), 'mcp-live.json');
 
   const bridge = new LiveBridge(livePort ? { port: livePort } : {});
-  const liveTools = new LiveTools(bridge);
+  const liveTools = new LiveTools(bridge, { maxLive, meter });
   const engines = {
     api: new ApiEngine(),
     subscription: new SubscriptionEngine({ workspaceDir: config.workspaceDir(), systemPromptFile }),
@@ -90,14 +92,29 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
   // Esiti da comunicare a Claude all'inizio del prossimo messaggio, per motore.
   const reports = { api: [], subscription: [] };
 
+  // Una misura nuova del mix si segnala a Claude con una riga; i dettagli con get_mix_analysis.
+  meter.onResult = (r) => {
+    if (r.tooShort) return;
+    const what = r.label === 'reference' ? 'of reference' : 'of mix';
+    const prefix = `[New measurement ${what}:`;
+    for (const q of Object.values(reports)) {
+      for (let k = q.length - 1; k >= 0; k--) if (q[k].startsWith(prefix)) q.splice(k, 1);
+      q.push(`${prefix} ${oneLine(r)}. Details with get_mix_analysis.]`);
+    }
+  };
+
   function publicProposal(p) {
     const danger = p.items.some((it) => it.danger);
     return {
       id: p.id,
       summary: p.summary,
       status: p.status,
+      ab: p.ab || null,
       saveHint: danger || p.items.length > 10,
-      items: p.items.map((it, k) => ({ text: it.text, danger: it.danger, result: p.results ? p.results[k] : null })),
+      items: p.items.map((it, k) => {
+        const r = p.results ? p.results[k] : null;
+        return { text: it.text, danger: it.danger, result: r ? { ok: r.ok, skipped: r.skipped, error: r.error, detail: r.detail } : null };
+      }),
     };
   }
 
@@ -112,13 +129,13 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
     try {
       items = plan(input && input.actions, snap);
     } catch (e) {
-      return { text: `Proposta non valida: ${e.message}. Correggi e chiama di nuovo propose_changes.`, isError: true };
+      return { text: `Invalid proposal: ${e.message}. Correct it and call propose_changes again.`, isError: true };
     }
     const p = { id: ++proposalSeq, summary: String((input && input.summary) || '').slice(0, 200), items, status: 'pending', engine: currentEngine || cfg.engine };
     proposals.set(p.id, p);
     if (proposalListener) proposalListener(publicProposal(p));
     return {
-      text: `Proposta #${p.id} mostrata all'utente in anteprima (${items.length} ${items.length === 1 ? 'azione' : 'azioni'}). Non e' ancora applicata: l'utente la controlla e preme Applica o Scarta, e l'esito ti arriva all'inizio del suo prossimo messaggio. Ora spiega in breve cosa hai proposto e perche', senza ripetere l'elenco delle azioni.`,
+      text: `Proposal #${p.id} shown to the user for preview (${items.length} ${items.length === 1 ? 'action' : 'actions'}). It has not been applied yet: the user reviews it and clicks Apply or Discard, and the outcome will arrive at the start of their next message. Briefly explain what you proposed and why, without repeating the action list.`,
     };
   }
 
@@ -130,13 +147,13 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
 
   async function applyProposal(id) {
     const p = proposals.get(id);
-    if (!p) throw new Error('Proposta non trovata');
+    if (!p) throw new Error('Proposal not found');
     if (p.status !== 'pending') throw new Error('Questa proposta e\' gia\' stata gestita');
     if (applying) throw new Error('Sto gia\' applicando un\'altra proposta');
     applying = true;
     p.status = 'applying';
     try {
-      p.results = await execute(p.items, bridge);
+      p.results = await execute(p.items, bridge, maxLive);
     } catch (e) {
       p.results = p.items.map(() => ({ ok: false, error: e.message }));
     } finally {
@@ -144,14 +161,58 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
     }
     const ok = p.results.filter((r) => r.ok).length;
     p.status = ok === p.items.length ? 'applied' : 'partial';
+    // Proposte di soli parametri e mixer: si possono confrontare Prima e Dopo.
+    if (p.status === 'applied' && p.items.every((it) => RESTORABLE.has(it.action.type)) && p.results.every((r) => r.restore)) {
+      p.ab = 'after';
+    }
     const label = p.summary ? ` "${p.summary}"` : '';
     if (p.status === 'applied') {
-      const all = p.items.length === 1 ? "l'azione e' riuscita" : `tutte le ${p.items.length} azioni sono riuscite`;
-      reports[p.engine].push(`[Esito della proposta #${p.id}${label}: l'utente l'ha applicata, ${all}.]`);
+      const all = p.items.length === 1 ? 'the action succeeded' : `all ${p.items.length} actions succeeded`;
+      reports[p.engine].push(`[Outcome for proposal #${p.id}${label}: the user applied it, ${all}.]`);
     } else {
       const k = p.results.findIndex((r) => !r.ok);
-      reports[p.engine].push(`[Esito della proposta #${p.id}${label}: ${ok} di ${p.items.length} azioni riuscite. L'azione ${k + 1} ("${p.items[k].text}") non e' riuscita: ${p.results[k].error}. Le azioni successive non sono state eseguite.]`);
+      reports[p.engine].push(`[Outcome for proposal #${p.id}${label}: ${ok} of ${p.items.length} actions succeeded. Action ${k + 1} ("${p.items[k].text}") failed: ${p.results[k].error}. Subsequent actions were not executed.]`);
     }
+    return publicProposal(p);
+  }
+
+  // Confronto Prima/Dopo: rimette i valori grezzi di prima o quelli della proposta.
+  async function abProposal(id, which) {
+    const p = proposals.get(id);
+    if (!p) throw new Error('Proposta non trovata');
+    if (!p.ab) throw new Error('Questa proposta non si puo\' confrontare');
+    if (which !== 'before' && which !== 'after') throw new Error('Scelta non valida');
+    if (applying) throw new Error('Sto gia\' applicando un\'altra proposta');
+    applying = true;
+    try {
+      // Le tracce si ritrovano per nome: nel frattempo potrebbero aver cambiato posizione.
+      let names = [];
+      try {
+        names = ((await liveTools.snapshot()).tracks || []).map((t) => t.name);
+      } catch (_) { /* restano gli indici salvati */ }
+      const ops = p.results.map((r) => r.restore);
+      for (const op of which === 'before' ? ops.slice().reverse() : ops) {
+        let target = op.target;
+        if (target.kind === 'track' && op.trackName) {
+          const k = names.lastIndexOf(op.trackName);
+          if (k >= 0) target = { kind: 'track', index: k };
+        }
+        await maxLive.request('set_raw', {
+          kind: op.kind, target, send: op.send, device: op.device, parameter: op.parameter,
+          value: which === 'before' ? op.before : op.after,
+        });
+      }
+    } finally {
+      applying = false;
+    }
+    p.ab = which;
+    const label = p.summary ? ` "${p.summary}"` : '';
+    const prefix = `[Comparison for proposal #${p.id}`;
+    const q = reports[p.engine];
+    for (let k = q.length - 1; k >= 0; k--) if (q[k].startsWith(prefix)) q.splice(k, 1);
+    q.push(which === 'before'
+      ? `${prefix}${label}: the user restored the previous values, so the changes are now INACTIVE.]`
+      : `${prefix}${label}: the user restored the proposed values, so the changes are now active.]`);
     return publicProposal(p);
   }
 
@@ -160,7 +221,7 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
     if (!p) throw new Error('Proposta non trovata');
     if (p.status !== 'pending') throw new Error('Questa proposta e\' gia\' stata gestita');
     p.status = 'discarded';
-    reports[p.engine].push(`[La proposta #${p.id}${p.summary ? ` "${p.summary}"` : ''} e' stata scartata dall'utente: niente e' cambiato nel set.]`);
+    reports[p.engine].push(`[Proposal #${p.id}${p.summary ? ` "${p.summary}"` : ''} was discarded by the user: nothing in the set changed.]`);
     return publicProposal(p);
   }
 
@@ -174,6 +235,7 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
       mode: cfg.mode,
       modes: MODES,
       useProject: cfg.useProject !== false,
+      pinned: Boolean(cfg.pinned),
       hasApiKey: Boolean(config.apiKey(cfg)),
       apiKeyFromEnv: Boolean(!cfg.apiKey && process.env.ANTHROPIC_API_KEY),
       claudePath: cfg.claudePath,
@@ -184,8 +246,8 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
   }
 
   function statusLine() {
-    const engine = cfg.engine === 'api' ? 'Chiave API' : 'Abbonamento';
-    return `Pronto · ${engine} · ${cfg.models[cfg.engine]}`;
+    const engine = cfg.engine === 'api' ? 'API Key' : 'Subscription';
+    return `Ready · ${engine} · ${cfg.models[cfg.engine]}`;
   }
 
   async function handleChat(req, res) {
@@ -213,11 +275,11 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
         const overview = summarize(snap);
         contextHash = sha1(overview);
         contextBlock = lastContext[engineName] === contextHash
-          ? "(Progetto invariato dall'ultimo messaggio.)\n\n"
-          : `<progetto>\n${overview}\n</progetto>\n\n`;
+          ? "(Project unchanged since the last message.)\n\n"
+          : `<project>\n${overview}\n</project>\n\n`;
         emit({ t: 'live', connected: true, headline: headline(snap) });
       } catch (e) {
-        contextBlock = `(Progetto non disponibile: ${e.message})\n\n`;
+        contextBlock = `(Project unavailable: ${e.message})\n\n`;
         emit({ t: 'live', connected: false, error: e.message });
       }
     }
@@ -283,6 +345,10 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
     if (body.model && typeof body.model === 'string') cfg.models[cfg.engine] = body.model.slice(0, 200);
     if (body.mode && MODES[body.mode]) cfg.mode = body.mode;
     if (typeof body.useProject === 'boolean') cfg.useProject = body.useProject;
+    if (typeof body.pinned === 'boolean' && body.pinned !== Boolean(cfg.pinned)) {
+      cfg.pinned = body.pinned;
+      onPin(cfg.pinned);
+    }
     if (typeof body.apiKey === 'string') cfg.apiKey = body.apiKey.trim();
     if (typeof body.claudePath === 'string') cfg.claudePath = body.claudePath.trim();
     config.save(cfg);
@@ -332,15 +398,33 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
       if (req.method === 'GET' && url.pathname === '/api/models') return handleModels(req, res, url);
       if (req.method === 'POST' && url.pathname === '/api/settings') return handleSettings(req, res);
       if (req.method === 'POST' && url.pathname === '/api/chat') return handleChat(req, res);
-      if (req.method === 'POST' && (url.pathname === '/api/proposal/apply' || url.pathname === '/api/proposal/discard')) {
+      if (req.method === 'POST' && ['/api/proposal/apply', '/api/proposal/discard', '/api/proposal/ab'].includes(url.pathname)) {
         const body = await readJson(req);
         const id = Number(body.id);
         try {
-          const proposal = url.pathname.endsWith('apply') ? await applyProposal(id) : discardProposal(id);
+          let proposal;
+          if (url.pathname.endsWith('apply')) proposal = await applyProposal(id);
+          else if (url.pathname.endsWith('discard')) proposal = discardProposal(id);
+          else proposal = await abProposal(id, body.which);
           return sendJson(res, 200, { proposal });
         } catch (e) {
           return sendJson(res, 400, { error: e.message });
         }
+      }
+      if (req.method === 'GET' && url.pathname === '/api/meter') return sendJson(res, 200, meter.status());
+      if (req.method === 'POST' && url.pathname === '/api/capture/start') {
+        const body = await readJson(req);
+        try {
+          if (!meter.available) throw new Error('Nessun segnale dal dispositivo: avvia la riproduzione in Live (le misure funzionano solo con il dispositivo sul Master).');
+          meter.start(body.label);
+          return sendJson(res, 200, meter.status());
+        } catch (e) {
+          return sendJson(res, 400, { error: e.message });
+        }
+      }
+      if (req.method === 'POST' && url.pathname === '/api/capture/stop') {
+        const result = meter.stop();
+        return sendJson(res, 200, { result, status: meter.status() });
       }
       if (req.method === 'POST' && url.pathname === '/api/stop') {
         engines.api.stop();
@@ -382,11 +466,14 @@ function createServer({ uiDir, log = () => {}, onStatus = () => {}, port = 0, li
       };
       fs.writeFileSync(mcpConfigFile, JSON.stringify(mcpConfig, null, 2), { mode: 0o600 });
       onStatus(statusLine());
+      onPin(Boolean(cfg.pinned));
       resolve({
         url: `http://127.0.0.1:${boundPort}/?t=${token}`,
         port: boundPort,
         token,
         mcpConfigFile,
+        meter,
+        maxLive,
         close: () => new Promise((r) => {
           bridge.close();
           server.close(r);

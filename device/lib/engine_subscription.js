@@ -14,7 +14,7 @@ const SUBSCRIPTION_MODELS = [
   { id: 'opus', label: 'Opus' },
   { id: 'sonnet', label: 'Sonnet' },
   { id: 'haiku', label: 'Haiku' },
-  { id: 'fable', label: 'Fable (se il piano lo include)' },
+  { id: 'fable', label: 'Fable (if included in your plan)' },
 ];
 
 function candidatePaths() {
@@ -54,15 +54,15 @@ function quoteForCmd(arg) {
 function friendlyError(raw, errorKind) {
   const text = String(raw || '').trim();
   if (errorKind === 'authentication_failed' || /not logged in|\/login/i.test(text)) {
-    return 'Claude Code non e\' collegato al tuo account. Apri un terminale, scrivi "claude", usa /login con il tuo account Claude e poi riprova.';
+    return 'Claude Code is not connected to your account. Open a terminal, run "claude", use /login with your Claude account, and try again.';
   }
   if (errorKind === 'rate_limit' || /usage limit|rate limit/i.test(text)) {
     return `Hai raggiunto un limite di utilizzo del tuo piano. ${text}`;
   }
   if (errorKind === 'model_not_found') {
-    return `Il modello scelto non e' disponibile con il tuo piano. Scegline un altro. ${text}`;
+    return `The selected model is not available with your plan. Choose another one. ${text}`;
   }
-  return text || 'Claude Code si e\' fermato senza risposta.';
+  return text || 'Claude Code stopped without a response.';
 }
 
 class SubscriptionEngine {
@@ -117,7 +117,9 @@ class SubscriptionEngine {
       try {
         child = isCmd
           ? spawn(quoteForCmd(exe), args.map(quoteForCmd), { cwd: this.workspaceDir, env, shell: true, windowsHide: true })
-          : spawn(exe, args, { cwd: this.workspaceDir, env, windowsHide: true });
+          : /\.(js)$/i.test(exe)
+            ? spawn(process.execPath, [exe, ...args], { cwd: this.workspaceDir, env, windowsHide: true })
+            : spawn(exe, args, { cwd: this.workspaceDir, env, windowsHide: true });
       } catch (e) {
         reject(new Error(`Impossibile avviare Claude Code: ${e.message}`));
         return;
@@ -184,9 +186,9 @@ class SubscriptionEngine {
       child.on('error', (e) => {
         this.child = null;
         if (e.code === 'ENOENT') {
-          reject(new Error('Non trovo Claude Code. Installalo da https://code.claude.com oppure indica il percorso di claude.exe nelle impostazioni.'));
+          reject(new Error('Cannot find Claude Code. Install it from https://code.claude.com or set the claude.exe path in Settings.'));
         } else {
-          reject(new Error(`Errore di Claude Code: ${e.message}`));
+          reject(new Error(`Claude Code error: ${e.message}`));
         }
       });
 

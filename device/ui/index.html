@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,69 +10,94 @@
   <header>
     <div class="row top">
       <span class="brand">Producer Assistant</span>
-      <label class="field">Modalità
+      <label class="field">Mode
         <select id="mode"></select>
       </label>
       <span class="spacer"></span>
-      <button id="newChat" class="ghost" title="Inizia una nuova conversazione">Nuova chat</button>
-      <button id="settingsBtn" class="ghost" title="Chiave API e percorso di Claude Code">Impostazioni</button>
+      <button id="pinBtn" class="ghost" title="Keep this window above Live while you work in the set" aria-pressed="false">Always on top</button>
+      <button id="newChat" class="ghost" title="Start a new conversation">New chat</button>
+      <button id="settingsBtn" class="ghost" title="API key and Claude Code path">Settings</button>
     </div>
     <div class="row">
-      <label class="field">Motore
+      <label class="field">Engine
         <select id="engine">
-          <option value="subscription">Abbonamento (Claude Code)</option>
-          <option value="api">Chiave API</option>
+          <option value="subscription">Subscription (Claude Code)</option>
+          <option value="api">API Key</option>
         </select>
       </label>
-      <label class="field grow">Modello
+      <label class="field grow">Model
         <select id="model"></select>
       </label>
     </div>
     <div class="row">
-      <label class="check" title="Manda a Claude lo stato del progetto aperto in Live">
-        <input type="checkbox" id="useProject"> Usa il progetto
+      <label class="check" title="Send Claude the state of the project open in Live">
+        <input type="checkbox" id="useProject"> Use Project
       </label>
-      <span id="liveStatus" class="live">Live: controllo…</span>
-      <button id="liveRefresh" class="ghost small" title="Rileggi il progetto da Live">Aggiorna</button>
+      <span id="liveStatus" class="live">Live: checking…</span>
+      <button id="liveRefresh" class="ghost small" title="Read the project again from Live">Refresh</button>
+      <span class="spacer"></span>
+      <button id="metersBtn" class="ghost small" title="Audio measurements on the Master">Meters</button>
     </div>
   </header>
 
+  <section id="meters" hidden>
+    <div class="row">
+      <strong>Master Metering</strong>
+      <span id="meterSignal" class="live"></span>
+    </div>
+    <div class="readout">
+      <div><span class="k">Short-term</span><span id="mST" class="v">—</span><span class="u">LUFS</span></div>
+      <div><span class="k">Momentary</span><span id="mM" class="v">—</span><span class="u">LUFS</span></div>
+      <div><span class="k">Peak</span><span id="mPk" class="v">—</span><span class="u">dBFS</span></div>
+      <div><span class="k">Correlation</span><span id="mC" class="v">—</span><span class="u"></span></div>
+    </div>
+    <div class="row">
+      <button id="capMix">Measure Mix</button>
+      <button id="capRef" class="ghost" title="While a reference track is playing (track in solo)">Measure Reference</button>
+      <button id="capStop" hidden>Stop Measurement</button>
+      <span id="capStatus" class="hint"></span>
+    </div>
+    <p class="hint">Start playback in Live, press Measure, and stop it after the section you want to evaluate (at least 30 seconds; the full song is better).</p>
+    <div id="capResults"></div>
+    <div class="row"><button id="askMix" class="ghost" hidden>Ask for Mix Advice</button></div>
+  </section>
+
   <section id="settings" hidden>
-    <h2>Impostazioni</h2>
+    <h2>Settings</h2>
     <div class="setting">
-      <label for="claudePath">Claude Code (motore Abbonamento)</label>
-      <input id="claudePath" type="text" spellcheck="false" placeholder="Lascia vuoto per trovarlo da solo">
+      <label for="claudePath">Claude Code (Subscription engine)</label>
+      <input id="claudePath" type="text" spellcheck="false" placeholder="Leave empty to find it automatically">
       <p class="hint" id="claudeHint"></p>
     </div>
     <div class="setting">
-      <label for="apiKey">Chiave API di Anthropic (motore Chiave API)</label>
+      <label for="apiKey">Anthropic API Key (API Key engine)</label>
       <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-ant-…">
       <p class="hint" id="apiKeyHint"></p>
     </div>
     <div class="row">
-      <button id="saveSettings">Salva</button>
-      <button id="removeKey" class="ghost">Rimuovi chiave</button>
+      <button id="saveSettings">Save</button>
+      <button id="removeKey" class="ghost">Remove Key</button>
       <span class="spacer"></span>
-      <button id="closeSettings" class="ghost">Chiudi</button>
+      <button id="closeSettings" class="ghost">Close</button>
     </div>
-    <p class="hint">Le impostazioni restano su questo computer, fuori dal set di Live. La chiave non viene mai salvata nel progetto.</p>
+    <p class="hint">Settings remain on this computer, outside the Live set. The key is never saved in the project.</p>
   </section>
 
   <main id="messages" aria-live="polite">
     <div id="welcome" class="welcome">
-      <p><strong>Ciao!</strong> Scegli la modalità e scrivi cosa ti serve: una struttura per il brano, un giro di accordi, come rendere più scuro un pad, perché kick e basso si coprono.</p>
-      <p class="hint">Con "Usa il progetto" attivo leggo il set aperto in Live e posso proporti modifiche: tracce, clip, note, strumenti, parametri. Niente cambia finché non premi Applica.</p>
+      <p><strong>Hello!</strong> Choose a mode and describe what you need: a song structure, a chord progression, how to make a pad darker, or why the kick and bass are masking each other.</p>
+      <p class="hint">With "Use Project" enabled, I read the open Live set and can suggest changes: tracks, clips, notes, instruments, and parameters. Nothing changes until you click Apply.</p>
     </div>
   </main>
 
   <footer>
     <div id="notice" class="notice" hidden></div>
-    <textarea id="input" rows="3" placeholder="Scrivi qui… (Invio per inviare, Maiusc+Invio per andare a capo)"></textarea>
+    <textarea id="input" rows="3" placeholder="Write here… (Enter to send, Shift+Enter for a new line)"></textarea>
     <div class="row">
       <span id="meta" class="meta"></span>
       <span class="spacer"></span>
-      <button id="stop" class="ghost" hidden>Ferma</button>
-      <button id="send">Invia</button>
+      <button id="stop" class="ghost" hidden>Stop</button>
+      <button id="send">Send</button>
     </div>
   </footer>
 
